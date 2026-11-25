@@ -311,6 +311,14 @@ async fn headers(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_owned();
     let mut res = next.run(req).await;
     let h = res.headers_mut();
+    if h.get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes() == b"text/plain")
+    {
+        h.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
+    }
     if !h.contains_key(header::CONTENT_SECURITY_POLICY) {
         let csp = CSP.replace("{STYLES}", "");
         if let Ok(v) = HeaderValue::from_str(&csp) {
