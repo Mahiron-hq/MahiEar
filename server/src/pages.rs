@@ -140,8 +140,38 @@ pub fn head_tags(meta: &PageMeta, base: &str) -> String {
         t.push(format!(r#"<meta property="og:url" content="{url}" />"#));
         t.push(format!(r#"<link rel="canonical" href="{url}" />"#));
     }
+    if meta.canonical == Some("/") {
+        t.push(structured_data(base));
+    }
     t.join("\n    ")
 }
+fn structured_data(base: &str) -> String {
+    let data = serde_json::json!({
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "MahiEar",
+        "url": format!("{base}/"),
+        "description": SITE_DESCRIPTION,
+        "inLanguage": "ru",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Any",
+        "browserRequirements": "Requires JavaScript",
+        "isAccessibleForFree": true,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "RUB"},
+        "image": format!("{base}/og-image.png"),
+        "license": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
+        "sameAs": ["https://github.com/Mahiron-hq/MahiEar"],
+        "author": {
+            "@type": "Person",
+            "name": "Lev Burmistrov",
+            "alternateName": "Mahiron-hq",
+            "url": "https://github.com/Mahiron-hq",
+        },
+    });
+    let json = data.to_string().replace('<', "\\u003c");
+    format!(r#"<script type="application/ld+json">{json}</script>"#)
+}
+
 pub fn render(shell: &str, meta: &PageMeta, base: &str) -> String {
     let tags = head_tags(meta, base);
     if let (Some(start), Some(end)) = (shell.find("<title>"), shell.find("</title>"))

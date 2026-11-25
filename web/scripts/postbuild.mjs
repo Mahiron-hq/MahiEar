@@ -100,7 +100,7 @@ const precache = files.filter(
     f !== '/sw.js' &&
     !f.startsWith('/errors/') &&
     !f.startsWith('/og-image.') &&
-    f !== '/robots.txt' &&
+    !/^\/(robots\.txt|sitemap\.xml|llms\.txt|[0-9a-f]{32}\.txt)$/.test(f) &&
     !f.endsWith('.br') &&
     !f.endsWith('.gz') &&
     (!f.endsWith('.woff2') || f.startsWith('/errors/') || /inter-(latin|latin-ext|cyrillic|cyrillic-ext)-wght-normal/.test(f)),

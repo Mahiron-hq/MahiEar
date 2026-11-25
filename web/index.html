@@ -31,11 +31,30 @@
       .fallback b { color: #ececee; font-weight: 550; }
       .fallback-button { align-self: flex-start; margin-top: 10px; display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 12px; background: #c9a76a; color: #1a150c; font-weight: 600; text-decoration: none; }
       .fallback-foot { padding-top: 16px; color: #85858e; font-size: 12px; }
+      #about a { color: #c9a76a; }
       @media (min-width: 720px) { .fallback h1 { font-size: 38px; } }
     </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app"><div id="about" class="fallback">
+      <main class="fallback-main">
+        <h1>MahiEar – подготовка к музыкальной викторине</h1>
+        <p>MahiEar помогает научиться узнавать на слух отрывки классической музыки. Отрывки звучат в случайном порядке, а название каждого скрыто, пока вы не попробуете узнать его сами. Сайт бесплатный, работает без регистрации и без интернета.</p>
+        <h2>Что входит в набор</h2>
+        <ul>
+          <li><b>Вебер:</b> опера «Вольный стрелок» – увертюра, арии Макса и Агаты, песня Каспара, хоры.</li>
+          <li><b>Шуберт:</b> «Гретхен за прялкой», «Лесной царь», «Двойник», циклы «Прекрасная мельничиха» и «Зимний путь», Симфония си минор («Неоконченная»), Музыкальный момент фа минор.</li>
+        </ul>
+        <h2>Как готовиться</h2>
+        <ul>
+          <li><b>Полный прогон:</b> все отрывки в случайном порядке с самопроверкой.</li>
+          <li><a href="/select">Выборочная подготовка</a> по композиторам и произведениям.</li>
+          <li><a href="/playlist">Плейлист</a> с открытыми названиями, поиском и повтором.</li>
+          <li>Личная статистика и отрывки, которые чаще всего не удаётся узнать.</li>
+        </ul>
+        <p><a href="/data">О данных</a> · <a href="https://github.com/Mahiron-hq/MahiEar" rel="noopener noreferrer">Открытый код</a></p>
+      </main>
+    </div></div>
     <noscript>
       <div class="fallback">
         <a class="fallback-mark" href="/">MahiEar</a>
