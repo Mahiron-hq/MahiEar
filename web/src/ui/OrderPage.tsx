@@ -19,11 +19,11 @@ export function OrderPage() {
 
         <div class="price-card">
           <p class="price-main">
-            <span class="price-value tabular">10 000 ₽</span>
+            <span class="price-value tabular">15 000 ₽</span>
             <span class="price-note">за одну викторину, до 150 отрывков</span>
           </p>
           <p class="price-extra">
-            Срочно, быстрее трёх дней: <span class="tabular">12 500 ₽</span>
+            Срочно, быстрее трёх дней: <span class="tabular">17 500 ₽</span>
           </p>
         </div>
 

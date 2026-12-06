@@ -5,8 +5,8 @@ use crate::catalog::{Manifest, Track};
 pub const SOURCE_URL: &str = "https://github.com/Mahiron-hq/MahiEar";
 pub const CHANNEL_URL: &str = "https://t.me/mahiron_hq";
 pub const ORDER_EMAIL: &str = "Mahiron.HQ@protonmail.com";
-pub const ORDER_PRICE: u32 = 10_000;
-pub const ORDER_PRICE_URGENT: u32 = 12_500;
+pub const ORDER_PRICE: u32 = 15_000;
+pub const ORDER_PRICE_URGENT: u32 = 17_500;
 
 pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -532,7 +532,7 @@ mod tests {
         let v = structured("/order", &manifest(), "https://ear.example", "");
         assert!(
             v.iter()
-                .any(|x| x["@type"] == "Service" && x["offers"]["price"] == "10000")
+                .any(|x| x["@type"] == "Service" && x["offers"]["price"] == "15000")
         );
     }
 }
