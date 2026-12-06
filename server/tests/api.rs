@@ -326,6 +326,7 @@ async fn a_leftover_old_state_file_never_overwrites_the_new_one() {
 #[tokio::test]
 async fn audio_is_served_without_tags_and_with_ranges() {
     let f = fixture_multi().await;
+    web_fixture(&f);
     let id = manifest_of(&f, LEGACY_CODE).tracks[0].id.clone();
 
     let (status, _, body) = send(&f.state, get(&format!("/a/{id}.mp3"))).await;
@@ -346,6 +347,47 @@ async fn audio_is_served_without_tags_and_with_ranges() {
             .expect("ascii")
             .contains("immutable")
     );
+    assert_eq!(headers[header::VARY], "Sec-Fetch-Mode, Sec-Fetch-Dest");
+
+    for (name, value) in [
+        ("sec-fetch-mode", "navigate"),
+        ("sec-fetch-mode", "NAVIGATE"),
+        ("sec-fetch-dest", "document"),
+        ("sec-fetch-dest", "iframe"),
+        ("sec-fetch-dest", "embed"),
+        ("sec-fetch-dest", "object"),
+    ] {
+        let req = Request::get(format!("/a/{id}.mp3"))
+            .header(name, value)
+            .header(header::ACCEPT, "text/html")
+            .body(Body::empty())
+            .expect("req");
+        let (status, headers, body) = send(&f.state, req).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{name}: {value}");
+        assert_ne!(headers[header::CONTENT_TYPE], "audio/mpeg");
+        assert!(
+            String::from_utf8_lossy(&body).contains("page 403"),
+            "styled page"
+        );
+    }
+    for (mode, dest) in [
+        ("no-cors", "audio"),
+        ("cors", "empty"),
+        ("same-origin", "empty"),
+    ] {
+        let req = Request::get(format!("/a/{id}.mp3"))
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest)
+            .header(header::RANGE, "bytes=0-9")
+            .body(Body::empty())
+            .expect("req");
+        let (status, _, _) = send(&f.state, req).await;
+        assert_eq!(
+            status,
+            StatusCode::PARTIAL_CONTENT,
+            "player fetch {mode} {dest}"
+        );
+    }
 
     for bad in [
         "/a/..%2F..%2Fstats.sqlite",

@@ -19,6 +19,25 @@ export function miniPlayerVisible(): boolean {
   );
 }
 
+export function playlistSound(): 'playing' | 'paused' | null {
+  if (engine.owner.value !== 'playlist' || !pl.current.value) return null;
+  const s = engine.status.value;
+  if (s === 'idle') return null;
+  return s === 'playing' || s === 'loading' ? 'playing' : 'paused';
+}
+
+export function PlayingBars() {
+  const s = playlistSound();
+  if (!s) return null;
+  return (
+    <span class={`eq${s === 'paused' ? ' is-paused' : ''}`} role="img" aria-label={s === 'paused' ? 'Пауза' : 'Сейчас играет'}>
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
 export function MiniPlayer() {
   const fill = useRef<HTMLDivElement>(null);
   const visible = miniPlayerVisible();

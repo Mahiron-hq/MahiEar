@@ -619,6 +619,9 @@ async fn audio(State(st): State<AppState>, Path(file): Path<String>, req: Reques
     if !st.site.load().audio_allowed(id) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    if opened_directly(req.headers()) {
+        return error_page(&st.web_dir, StatusCode::FORBIDDEN).await;
+    }
     let path = st.audio_dir.join(format!("{id}.mp3"));
     match ServeFile::new(&path).oneshot(req).await {
         Ok(mut res) => {
@@ -626,6 +629,11 @@ async fn audio(State(st): State<AppState>, Path(file): Path<String>, req: Reques
                 res.headers_mut().insert(
                     header::CACHE_CONTROL,
                     HeaderValue::from_static("public, max-age=31536000, immutable"),
+                );
+                // otherwise the browser cache answers a directly opened link without asking
+                res.headers_mut().insert(
+                    header::VARY,
+                    HeaderValue::from_static("Sec-Fetch-Mode, Sec-Fetch-Dest"),
                 );
             } else {
                 res.headers_mut()
@@ -635,6 +643,21 @@ async fn audio(State(st): State<AppState>, Path(file): Path<String>, req: Reques
         }
         Err(never) => match never {},
     }
+}
+
+// a link opened in the address bar, a frame or "save link as"; the player itself fetches with dest audio or empty
+fn opened_directly(headers: &HeaderMap) -> bool {
+    let get = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    };
+    get("sec-fetch-mode").eq_ignore_ascii_case("navigate")
+        || matches!(
+            get("sec-fetch-dest").to_ascii_lowercase().as_str(),
+            "document" | "iframe" | "frame" | "embed" | "object"
+        )
 }
 
 pub fn client_ip(peer: SocketAddr, headers: &HeaderMap) -> IpAddr {

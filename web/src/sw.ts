@@ -52,7 +52,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
   if (AUDIO.test(url.pathname)) {
-    event.respondWith(audio(req, url));
+    // excerpts play only inside the site, a link opened directly is refused
+    event.respondWith(req.mode === 'navigate' ? forbidden() : audio(req, url));
     return;
   }
   if (req.mode === 'navigate') {
@@ -61,6 +62,18 @@ self.addEventListener('fetch', (event) => {
   }
   event.respondWith(shell(url.pathname, req));
 });
+
+async function forbidden(): Promise<Response> {
+  const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
+  try {
+    const cache = await caches.open(SHELL);
+    const page = (await cache.match('/errors/403.html')) ?? (await fetch('/errors/403.html'));
+    if (page.ok) return new Response(await page.text(), { status: 403, headers });
+  } catch {
+    return new Response('Доступ запрещён', { status: 403, headers });
+  }
+  return new Response('Доступ запрещён', { status: 403, headers });
+}
 
 async function unknownPage(req: Request): Promise<Response> {
   try {

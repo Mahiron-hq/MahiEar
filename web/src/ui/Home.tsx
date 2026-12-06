@@ -22,6 +22,7 @@ import { cat, catalogState } from '../state';
 import { refresh } from '../lib/catalogLoader';
 import { Button, ICON } from './common';
 import { Footer, Link } from './Footer';
+import { PlayingBars } from './MiniPlayer';
 import { confirmAsk } from './confirm';
 
 export function startFull(): void {
@@ -206,7 +207,10 @@ export function Home() {
         <Link to={{ name: 'playlist' }} class="menu-item" disabled={!c}>
           <ListMusic {...ICON} />
           <span class="menu-text">
-            <span class="menu-label">Плейлист</span>
+            <span class="menu-label">
+              Плейлист
+              <PlayingBars />
+            </span>
             <span class="menu-hint">Все отрывки с названиями</span>
           </span>
           <ChevronRight {...ICON} />

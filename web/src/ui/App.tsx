@@ -13,7 +13,7 @@ import { OrderPage } from './OrderPage';
 import { Finish } from './Finish';
 import { Home } from './Home';
 import { KeysHelp, onKeyDown } from './Keys';
-import { MiniPlayer, miniPlayerVisible } from './MiniPlayer';
+import { miniPlayerVisible } from './MiniPlayer';
 import { Playlist } from './Playlist';
 import { Prep } from './Prep';
 import { Selective } from './Selective';
@@ -72,8 +72,6 @@ export function App() {
           <Current />
         </Boundary>
       </main>
-
-      {!passive.value && <MiniPlayer />}
 
       <DataNotice />
 

@@ -1,8 +1,9 @@
 import { ChevronRight, Settings, Sparkles } from 'lucide-preact';
 import { excerpts, works } from '../lib/format';
-import { quizList, quizListState, refreshQuizList } from '../lib/quizzes';
+import { quiz, quizList, quizListState, refreshQuizList } from '../lib/quizzes';
 import { Button, ICON } from './common';
 import { Footer, Link } from './Footer';
+import { PlayingBars } from './MiniPlayer';
 
 export function Chooser() {
   const list = quizList.value;
@@ -34,7 +35,10 @@ export function Chooser() {
             {list.map((q) => (
               <Link key={q.code} to={{ name: 'home', quiz: q.code }} class="menu-item quiz-card">
                 <span class="menu-text">
-                  <span class="menu-label">{q.title}</span>
+                  <span class="menu-label">
+                    {q.title}
+                    {q.code === quiz.value && <PlayingBars />}
+                  </span>
                   <span class="menu-hint">
                     {q.tracks > 0 ? `${excerpts(q.tracks)} · ${works(q.works)}` : 'Отрывки пока не добавлены'}
                   </span>

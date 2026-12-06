@@ -1829,21 +1829,85 @@ kbd {
 }
 
 .mini-player {
-  position: fixed;
-  left: 50%;
+  position: sticky;
   bottom: calc(12px + var(--safe-bottom));
   z-index: 14;
   display: flex;
   align-items: center;
   gap: 4px;
-  width: min(calc(100% - 24px), 520px);
+  width: min(100%, 520px);
+  margin: auto auto 0;
   padding: 6px 6px 8px 16px;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-lg);
   background: var(--surface-3);
-  transform: translateX(-50%);
-  animation: notice-in 260ms var(--ease) both;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  animation: mini-in 260ms var(--ease) both;
+}
+
+.mini-player + .site-footer {
+  margin-top: 16px;
+}
+
+.screen > .mini-player {
+  grid-column: 1 / -1;
+}
+
+@keyframes mini-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+.eq {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  margin-left: 8px;
+  vertical-align: baseline;
+}
+
+.eq i {
+  width: 3px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+  transform-origin: bottom;
+  animation: eq-bar 900ms ease-in-out infinite alternate;
+}
+
+.eq i:nth-child(2) {
+  animation-duration: 700ms;
+  animation-delay: -300ms;
+}
+
+.eq i:nth-child(3) {
+  animation-duration: 1100ms;
+  animation-delay: -600ms;
+}
+
+.eq.is-paused i {
+  animation-play-state: paused;
+  transform: scaleY(0.35);
+}
+
+@keyframes eq-bar {
+  from {
+    transform: scaleY(0.25);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq i {
+    animation: none;
+    transform: scaleY(0.7);
+  }
 }
 
 .mini-open {
@@ -1895,10 +1959,6 @@ kbd {
   background: var(--accent);
   transform: scaleX(0);
   transform-origin: left;
-}
-
-.app.has-mini {
-  padding-bottom: calc(84px + var(--safe-bottom));
 }
 
 .app.has-mini ~ .data-notice {
@@ -2121,12 +2181,12 @@ kbd {
   }
 
   .home .hero {
-    padding-top: 72px;
+    padding-top: 16px;
   }
 
   .home .menu,
   .home .chooser-menus {
-    margin-top: 72px;
+    margin-top: 16px;
     align-self: start;
   }
 

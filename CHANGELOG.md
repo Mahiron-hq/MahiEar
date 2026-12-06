@@ -16,6 +16,16 @@
 - The order link is shown on `/` and in the footer only.
 - Tab titles name the quiz.
 - "Сбросить статистику" in the settings clears the statistics of every quiz.
+- The excerpt list PDF is a menu item of the quiz home.
+- Playlist music that keeps playing outside the playlist shows a mini player above the footer and a playing mark next to "Плейлист" and the quiz on `/`.
+- Home screens on desktop start higher.
+- README links to the site.
+
+### Fixed
+- "Выборочная подготовка" opened by a direct link showed nothing selected.
+
+### Security
+- Excerpt files open only inside the site: a link opened directly in the address bar, a frame or "save link as" gets 403, also through the offline cache.
 
 ## [0.1.1] - 2026-12-06
 
