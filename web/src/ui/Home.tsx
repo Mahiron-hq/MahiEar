@@ -4,6 +4,7 @@ import {
   CloudCheck,
   CloudDownload,
   CloudOff,
+  FileDown,
   HardDrive,
   ListChecks,
   ListMusic,
@@ -13,7 +14,7 @@ import {
 } from 'lucide-preact';
 import { excerpts, times, works } from '../lib/format';
 import { offline } from '../lib/offline';
-import { quizMeta } from '../lib/quizzes';
+import { quiz, quizMeta } from '../lib/quizzes';
 import { FULL_LABEL, RANDOM_LABEL, type RunKind } from '../lib/runs';
 import { stats } from '../lib/stats';
 import { resumeRun, startRun, unfinished } from '../prep';
@@ -210,6 +211,19 @@ export function Home() {
           </span>
           <ChevronRight {...ICON} />
         </Link>
+        <a
+          href={`/${quiz.value ?? ''}/list.pdf`}
+          download
+          class={`menu-item${c && c.manifest.tracks.length > 0 ? '' : ' is-disabled'}`}
+          aria-disabled={!c || c.manifest.tracks.length === 0 || undefined}
+        >
+          <FileDown {...ICON} />
+          <span class="menu-text">
+            <span class="menu-label">Список отрывков (PDF)</span>
+            <span class="menu-hint">Скачать для печати</span>
+          </span>
+          <ChevronRight {...ICON} />
+        </a>
         <Link to={{ name: 'stats' }} class="menu-item">
           <ChartColumn {...ICON} />
           <span class="menu-text">

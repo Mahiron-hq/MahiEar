@@ -1,7 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { passive, takeOver } from '../lib/tabs';
 import { isQuizRoute } from '../lib/routes';
-import { catalogState, dismissNotice, navigate, notices, screen, toasts } from '../state';
+import { cat, catalogState, dismissNotice, navigate, notices, screen, toasts } from '../state';
 import { leave } from '../prep';
 import { Chooser } from './Chooser';
 import { Boundary, Button, Dialog } from './common';
@@ -13,6 +13,7 @@ import { OrderPage } from './OrderPage';
 import { Finish } from './Finish';
 import { Home } from './Home';
 import { KeysHelp, onKeyDown } from './Keys';
+import { MiniPlayer, miniPlayerVisible } from './MiniPlayer';
 import { Playlist } from './Playlist';
 import { Prep } from './Prep';
 import { Selective } from './Selective';
@@ -32,7 +33,7 @@ function Current() {
     case 'finish':
       return <Finish kind={s.kind} />;
     case 'selective':
-      return <Selective />;
+      return <Selective key={cat.value?.manifest.version ?? ''} />;
     case 'playlist':
       return <Playlist />;
     case 'settings':
@@ -66,11 +67,13 @@ export function App() {
   const n = notices.value[0];
   return (
     <>
-      <main class={`app is-${s.name}`} inert={passive.value || undefined}>
+      <main class={`app is-${s.name}${miniPlayerVisible() ? ' has-mini' : ''}`} inert={passive.value || undefined}>
         <Boundary name={s.name} onHome={goHome} key={s.name}>
           <Current />
         </Boundary>
       </main>
+
+      {!passive.value && <MiniPlayer />}
 
       <DataNotice />
 

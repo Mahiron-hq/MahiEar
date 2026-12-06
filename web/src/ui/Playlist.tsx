@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'preact/hooks';
 import {
   ChevronDown,
-  FileDown,
   Pause,
   Play,
   Repeat,
@@ -19,7 +18,6 @@ import {
 import { engine } from '../audio/engine';
 import { clock, searchKey } from '../lib/format';
 import type { Track } from '../lib/manifest';
-import { quiz } from '../lib/quizzes';
 import * as pl from '../playlist';
 import { cat, navigate, settings, updateSettings } from '../state';
 import { ICON, IconButton, Seekbar, TopBar } from './common';
@@ -98,13 +96,6 @@ export function Playlist() {
               </IconButton>
             )}
           </label>
-
-          {quiz.value && (c?.manifest.tracks.length ?? 0) > 0 && (
-            <a class="btn btn-secondary btn-md pl-pdf" href={`/${quiz.value}/list.pdf`} download>
-              <FileDown {...ICON} size={18} />
-              Скачать список (PDF)
-            </a>
-          )}
 
           {groups.length === 0 && <p class="empty">Ничего не найдено</p>}
           {groups.map((g) => (
