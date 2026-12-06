@@ -553,6 +553,56 @@ a.is-disabled {
   font-size: 13px;
 }
 
+.pl-pdf {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  margin: 4px 0 16px;
+}
+
+.quiz-card .menu-label {
+  font-size: 18px;
+}
+
+.quiz-badge {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.chooser-menus {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+.home a.wordmark {
+  color: var(--text);
+}
+
+.home-quiz-link {
+  display: inline-block;
+  margin-bottom: 12px;
+  color: var(--text-3);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.hero .quiz-badge {
+  display: inline-block;
+  margin-top: 12px;
+}
+
+.home-quiz-link:hover {
+  color: var(--text);
+}
+
 
 .prep-kind {
   color: var(--text-3);
@@ -2005,9 +2055,15 @@ kbd {
     padding-top: 72px;
   }
 
-  .home .menu {
+  .home .menu,
+  .home .chooser-menus {
     margin-top: 72px;
     align-self: start;
+  }
+
+  .home .chooser-menus .menu {
+    margin-top: 0;
+    align-self: stretch;
   }
 
   .home .site-footer {

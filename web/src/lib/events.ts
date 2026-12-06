@@ -1,7 +1,10 @@
+import { quiz } from './quizzes';
 import { uuid } from './random';
 import { load, save } from './storage';
 
-export type ServerEvent = { type: 'play'; id: string; track: string } | { type: 'complete'; id: string };
+export type ServerEvent =
+  | { type: 'play'; id: string; track: string; quiz?: string }
+  | { type: 'complete'; id: string; quiz?: string };
 
 const KEY = 'mahiear.queue.v1';
 const MAX_QUEUE = 2000;
@@ -14,8 +17,10 @@ function parseQueue(raw: unknown): ServerEvent[] | null {
     if (!e || typeof e !== 'object') return null;
     const r = e as Record<string, unknown>;
     if (typeof r.id !== 'string') return null;
-    if (r.type === 'play' && typeof r.track === 'string') out.push({ type: 'play', id: r.id, track: r.track });
-    else if (r.type === 'complete') out.push({ type: 'complete', id: r.id });
+    if (r.quiz !== undefined && typeof r.quiz !== 'string') return null;
+    const q = typeof r.quiz === 'string' ? { quiz: r.quiz } : {};
+    if (r.type === 'play' && typeof r.track === 'string') out.push({ type: 'play', id: r.id, track: r.track, ...q });
+    else if (r.type === 'complete') out.push({ type: 'complete', id: r.id, ...q });
     else return null;
   }
   return out;
@@ -52,7 +57,9 @@ export function setQueueActive(on: boolean): void {
 }
 
 export function enqueue(e: { type: 'play'; track: string } | { type: 'complete' }): void {
-  const ev: ServerEvent = e.type === 'play' ? { type: 'play', id: uuid(), track: e.track } : { type: 'complete', id: uuid() };
+  const q = quiz.value ? { quiz: quiz.value } : {};
+  const ev: ServerEvent =
+    e.type === 'play' ? { type: 'play', id: uuid(), track: e.track, ...q } : { type: 'complete', id: uuid(), ...q };
   queue = [...queue, ev].slice(-MAX_QUEUE);
   save(KEY, queue);
   schedule(3000);

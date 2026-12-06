@@ -2,7 +2,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::civil::Time;
+use arc_swap::ArcSwap;
+use jiff::civil::{Time, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use tokio_util::sync::CancellationToken;
@@ -10,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use crate::db::{self, Db, ReportData};
 use crate::library::{FileProblem, unix_now};
 use crate::notify::Notifier;
+use crate::quiz::{Cadence, Site};
 
 const MESSAGE_LIMIT: usize = 3800;
 const SEEN_EVENTS_TTL_DAYS: i64 = 400;
@@ -21,16 +23,17 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    pub fn next_after(&self, last: Timestamp) -> Timestamp {
+    pub fn next_after(&self, last: Timestamp, cadence: Cadence) -> Timestamp {
         let local = last.to_zoned(self.tz.clone());
         let mut date = local.date();
         loop {
+            let day_ok = cadence == Cadence::Daily || date.weekday() == Weekday::Monday;
             let candidate = date
                 .to_datetime(self.at)
                 .to_zoned(self.tz.clone())
                 .map(|z| z.timestamp());
             match candidate {
-                Ok(ts) if ts > last => return ts,
+                Ok(ts) if day_ok && ts > last => return ts,
                 _ => match date.tomorrow() {
                     Ok(d) => date = d,
                     Err(_) => return last.checked_add(24.hours()).unwrap_or(last),
@@ -50,49 +53,79 @@ impl Schedule {
     }
 }
 
+const MAX_WAIT: u64 = 300;
+
+// one pass over all quizzes; returns how long to sleep before the next pass
+async fn report_pass(
+    db: &Arc<Db>,
+    site: &Site,
+    notifier: &Notifier,
+    schedule: &Arc<Schedule>,
+) -> Duration {
+    let mut wait = MAX_WAIT;
+    for q in site.quizzes.iter().filter(|q| q.info.reachable()) {
+        let code = q.info.code.clone();
+        let init = code.clone();
+        if let Err(e) = db
+            .call(move |c| db::init_report_clock(c, &init, unix_now()))
+            .await
+        {
+            tracing::error!(quiz = %code, error = %e, "cannot initialise report clock");
+            continue;
+        }
+        let read = code.clone();
+        let last = match db.call(move |c| db::last_report_at(c, &read)).await {
+            Ok(Some(last)) => last,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::error!(quiz = %code, error = %e, "report clock read failed");
+                wait = wait.min(60);
+                continue;
+            }
+        };
+        let cadence = q.info.report;
+        let due = Timestamp::from_second(last)
+            .map(|t| schedule.next_after(t, cadence))
+            .unwrap_or_else(|_| Timestamp::now());
+        let now = Timestamp::now();
+        if now < due {
+            let left = (due.as_second() - now.as_second()).max(1);
+            wait = wait.min(u64::try_from(left).unwrap_or(1));
+            continue;
+        }
+        let s = Arc::clone(schedule);
+        let title = q.info.title.clone();
+        let quiz = code.clone();
+        match db
+            .call(move |c| {
+                db::close_report_period(c, &quiz, now.as_second(), |d| {
+                    render_report(d, &s, &title, cadence)
+                })
+            })
+            .await
+        {
+            Ok(data) => {
+                tracing::info!(quiz = %code, changes = data.changes.len(), "report queued");
+                notifier.wake();
+            }
+            Err(e) => tracing::error!(quiz = %code, error = %e, "report generation failed"),
+        }
+        wait = 1;
+    }
+    Duration::from_secs(wait.max(1))
+}
+
 pub async fn run_reports(
     db: Arc<Db>,
+    site: Arc<ArcSwap<Site>>,
     notifier: Notifier,
     schedule: Schedule,
     cancel: CancellationToken,
 ) {
-    if let Err(e) = db.call(|c| db::init_report_clock(c, unix_now())).await {
-        tracing::error!(error = %e, "cannot initialise report clock");
-    }
     let schedule = Arc::new(schedule);
     loop {
-        let wait = match db.call(|c| db::last_report_at(c)).await {
-            Ok(Some(last)) => {
-                let due = Timestamp::from_second(last)
-                    .map(|t| schedule.next_after(t))
-                    .unwrap_or_else(|_| Timestamp::now());
-                let now = Timestamp::now();
-                if now >= due {
-                    let s = Arc::clone(&schedule);
-                    match db
-                        .call(move |c| {
-                            db::close_report_period(c, now.as_second(), |d| render_report(d, &s))
-                        })
-                        .await
-                    {
-                        Ok(data) => {
-                            tracing::info!(changes = data.changes.len(), "daily report queued");
-                            notifier.wake();
-                        }
-                        Err(e) => tracing::error!(error = %e, "report generation failed"),
-                    }
-                    Duration::from_secs(1)
-                } else {
-                    let left = (due.as_second() - now.as_second()).max(1);
-                    Duration::from_secs(u64::try_from(left).unwrap_or(1).min(300))
-                }
-            }
-            Ok(None) => Duration::from_secs(60),
-            Err(e) => {
-                tracing::error!(error = %e, "report clock read failed");
-                Duration::from_secs(60)
-            }
-        };
+        let current = site.load_full();
+        let wait = report_pass(&db, &current, &notifier, &schedule).await;
         tokio::select! {
             () = cancel.cancelled() => return,
             () = tokio::time::sleep(wait) => {}
@@ -100,25 +133,41 @@ pub async fn run_reports(
     }
 }
 
-pub fn render_report(d: &ReportData, schedule: &Schedule) -> Vec<String> {
+pub fn render_report(
+    d: &ReportData,
+    schedule: &Schedule,
+    title: &str,
+    cadence: Cadence,
+) -> Vec<String> {
     let period = format!(
         "{} – {}",
         schedule.format(d.period_start),
         schedule.format(d.period_end)
     );
+    let name = escape(title);
     if d.changes.is_empty() && d.new_completions == 0 {
-        let text = if d.period_end - d.period_start <= 26 * 3600 {
-            "За сутки изменений нет".to_owned()
+        let span = d.period_end - d.period_start;
+        let text = if span <= 26 * 3600 {
+            format!("{name}: за сутки изменений нет")
+        } else if cadence == Cadence::Weekly && span <= 8 * 86_400 {
+            format!("{name}: за неделю изменений нет")
         } else {
-            format!("Изменений нет\n<i>{}</i>", escape(&period))
+            format!("{name}: изменений нет\n<i>{}</i>", escape(&period))
         };
         return vec![text];
     }
-
     let new_plays: i64 = d.changes.iter().map(|c| c.plays).sum();
     let mut lines = vec![
-        "<b>MahiEar · отчёт</b>".to_owned(),
-        format!("<i>{}</i>", escape(&period)),
+        format!("<b>MahiEar · {name}</b>"),
+        format!(
+            "<i>{} · {}</i>",
+            if cadence == Cadence::Weekly {
+                "отчёт за неделю"
+            } else {
+                "отчёт"
+            },
+            escape(&period)
+        ),
         String::new(),
         format!("<b>Новые прослушивания: +{new_plays}</b>"),
     ];
@@ -152,9 +201,13 @@ pub fn render_report(d: &ReportData, schedule: &Schedule) -> Vec<String> {
     chunk(&lines)
 }
 
-pub fn render_problems(problems: &[FileProblem]) -> Vec<String> {
+pub fn render_problems(title: &str, problems: &[FileProblem]) -> Vec<String> {
     let mut lines = vec![
-        format!("<b>MahiEar · файлы не опубликованы: {}</b>", problems.len()),
+        format!(
+            "<b>MahiEar · {} · файлы не опубликованы: {}</b>",
+            escape(title),
+            problems.len()
+        ),
         String::new(),
     ];
     for p in problems {
@@ -185,7 +238,7 @@ fn chunk(lines: &[String]) -> Vec<String> {
     out
 }
 
-fn escape(s: &str) -> String {
+pub fn escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -275,17 +328,45 @@ mod tests {
     fn next_report_time() {
         let s = moscow();
         assert_eq!(
-            s.next_after(ts("2026-10-30T10:00:00Z")),
+            s.next_after(ts("2026-10-30T10:00:00Z"), Cadence::Daily),
             ts("2026-10-30T18:00:00Z")
         );
         assert_eq!(
-            s.next_after(ts("2026-10-30T18:00:00Z")),
+            s.next_after(ts("2026-10-30T18:00:00Z"), Cadence::Daily),
             ts("2026-10-31T18:00:00Z")
         );
         assert_eq!(
-            s.next_after(ts("2026-10-30T19:00:00Z")),
+            s.next_after(ts("2026-10-30T19:00:00Z"), Cadence::Daily),
             ts("2026-10-31T18:00:00Z")
         );
+    }
+
+    #[test]
+    fn weekly_reports_fall_on_monday_evening() {
+        let s = moscow();
+        // 2026-12-06 is a Sunday
+        assert_eq!(
+            s.next_after(ts("2026-12-06T10:00:00Z"), Cadence::Weekly),
+            ts("2026-12-07T18:00:00Z")
+        );
+        // Monday before 21:00 Moscow time: the same evening
+        assert_eq!(
+            s.next_after(ts("2026-12-07T17:59:59Z"), Cadence::Weekly),
+            ts("2026-12-07T18:00:00Z")
+        );
+        // exactly at report time: a week later
+        assert_eq!(
+            s.next_after(ts("2026-12-07T18:00:00Z"), Cadence::Weekly),
+            ts("2026-12-14T18:00:00Z")
+        );
+        // Monday late night in Moscow is already Tuesday there
+        assert_eq!(
+            s.next_after(ts("2026-12-07T21:30:00Z"), Cadence::Weekly),
+            ts("2026-12-14T18:00:00Z")
+        );
+        // a clock months behind catches up with one report, not a backlog
+        let next = s.next_after(ts("2026-01-01T00:00:00Z"), Cadence::Weekly);
+        assert_eq!(next, ts("2026-01-05T18:00:00Z"));
     }
 
     #[test]
@@ -294,9 +375,11 @@ mod tests {
             at: Time::constant(2, 30, 0, 0),
             tz: TimeZone::get("Europe/Berlin").expect("tzdb"),
         };
-        let next = s.next_after(ts("2026-03-28T12:00:00Z"));
-        assert!(next > ts("2026-03-28T12:00:00Z"));
-        assert!(next < ts("2026-03-29T12:00:00Z"));
+        for cadence in [Cadence::Daily, Cadence::Weekly] {
+            let next = s.next_after(ts("2026-03-28T12:00:00Z"), cadence);
+            assert!(next > ts("2026-03-28T12:00:00Z"));
+            assert!(next < ts("2026-04-07T12:00:00Z"));
+        }
     }
 
     fn data(changes: Vec<TrackDelta>, completions: i64, span: i64) -> ReportData {
@@ -313,17 +396,24 @@ mod tests {
     }
 
     #[test]
-    fn quiet_day_is_one_short_message() {
+    fn quiet_periods_are_one_short_message() {
+        let s = moscow();
         assert_eq!(
-            render_report(&data(vec![], 0, 86_400), &moscow()),
-            vec!["За сутки изменений нет"]
+            render_report(&data(vec![], 0, 86_400), &s, "Вебер", Cadence::Daily),
+            vec!["Вебер: за сутки изменений нет"]
         );
-        let long = render_report(&data(vec![], 0, 3 * 86_400), &moscow());
-        assert!(long[0].starts_with("Изменений нет"));
+        assert_eq!(
+            render_report(&data(vec![], 0, 7 * 86_400), &s, "Вебер", Cadence::Weekly),
+            vec!["Вебер: за неделю изменений нет"]
+        );
+        let long = render_report(&data(vec![], 0, 3 * 86_400), &s, "Вебер", Cadence::Daily);
+        assert!(long[0].starts_with("Вебер: изменений нет"));
+        let long = render_report(&data(vec![], 0, 30 * 86_400), &s, "Вебер", Cadence::Weekly);
+        assert!(long[0].starts_with("Вебер: изменений нет\n<i>"));
     }
 
     #[test]
-    fn report_lists_changes_escaped() {
+    fn report_lists_changes_escaped_with_the_quiz_name() {
         let msg = render_report(
             &data(
                 vec![TrackDelta {
@@ -334,12 +424,23 @@ mod tests {
                 86_400,
             ),
             &moscow(),
+            "Мендельсон <&> Шуман",
+            Cadence::Daily,
         );
         assert_eq!(msg.len(), 1);
+        assert!(msg[0].starts_with("<b>MahiEar · Мендельсон &lt;&amp;&gt; Шуман</b>"));
         assert!(msg[0].contains("+3 · Вебер - &lt;Ария&gt; &amp; хор"));
         assert!(msg[0].contains("Новые прослушивания: +3"));
         assert!(msg[0].contains("Завершённые прогоны: +1"));
         assert!(msg[0].contains("Завершённых прогонов: 3"));
+        assert!(!msg[0].contains("за неделю"));
+        let weekly = render_report(
+            &data(vec![], 2, 7 * 86_400),
+            &moscow(),
+            "Вебер",
+            Cadence::Weekly,
+        );
+        assert!(weekly[0].contains("отчёт за неделю"));
     }
 
     #[test]
@@ -353,9 +454,10 @@ mod tests {
             86_400,
         );
         d.spike_plays = Some(9);
-        let msg = render_report(&d, &moscow());
+        d.spike_completions = Some(0);
+        let msg = render_report(&d, &moscow(), "Q", Cadence::Daily);
         assert!(msg[0].contains("прослушиваний в 9 раз больше обычного"));
-        assert!(!msg[0].contains("завершённых прогонов в"));
+        assert!(msg[0].contains("необычно много завершённых прогонов"));
     }
 
     #[test]
@@ -366,8 +468,49 @@ mod tests {
                 plays: 1,
             })
             .collect();
-        let msgs = render_report(&data(changes, 0, 86_400), &moscow());
+        let msgs = render_report(&data(changes, 0, 86_400), &moscow(), "Q", Cadence::Daily);
         assert!(msgs.len() > 1);
         assert!(msgs.iter().all(|m| m.len() <= MESSAGE_LIMIT));
+        assert!(msgs[0].starts_with("<b>MahiEar · Q</b>"));
+    }
+
+    #[test]
+    fn one_huge_line_is_not_lost() {
+        let msgs = chunk(&["x".repeat(MESSAGE_LIMIT * 2), "tail".into()]);
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[1], "tail");
+        assert!(chunk(&[String::new(), "  ".into()]).is_empty());
+    }
+
+    #[test]
+    fn problems_name_the_quiz() {
+        let msgs = render_problems(
+            "Новая <викторина>",
+            &[FileProblem {
+                file: "1. a.mp3".into(),
+                reason: "битый файл".into(),
+            }],
+        );
+        assert!(msgs[0].contains("Новая &lt;викторина&gt; · файлы не опубликованы: 1"));
+        assert!(msgs[0].contains("битый файл"));
+    }
+
+    #[test]
+    fn old_backups_are_pruned() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for i in 0..20 {
+            std::fs::write(dir.path().join(format!("stats-2026010{i:02}.sqlite")), b"x")
+                .expect("write");
+        }
+        std::fs::write(dir.path().join("keep-me.txt"), b"x").expect("write");
+        prune_backups(dir.path()).expect("prune");
+        let left: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .collect();
+        assert_eq!(left.len(), BACKUPS_KEPT + 1);
+        assert!(left.contains(&"keep-me.txt".to_owned()));
+        assert!(left.contains(&"stats-202601019.sqlite".to_owned()));
+        assert!(!left.contains(&"stats-202601000.sqlite".to_owned()));
     }
 }

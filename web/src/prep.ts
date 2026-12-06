@@ -4,6 +4,7 @@ import { engine, type MediaMeta } from './audio/engine';
 import { enqueue } from './lib/events';
 import { audioUrl, type Catalog, type Track } from './lib/manifest';
 import { warm } from './lib/offline';
+import { quizMeta } from './lib/quizzes';
 import { coversAll, createRun, dropRun, loadRun, saveRun, type Answer, type Run, type RunKind } from './lib/runs';
 import { recordAnswer, recordCompletedRun, recordListen } from './lib/stats';
 import { cat, navigate, settings } from './state';
@@ -91,7 +92,8 @@ function meta(r: Run, track: Track): MediaMeta {
 }
 
 function setTitle(r: Run): void {
-  document.title = `Подготовка · ${r.pos + 1} из ${r.order.length} · MahiEar`;
+  const quizTitle = quizMeta.value?.title;
+  document.title = `Подготовка · ${r.pos + 1} из ${r.order.length} · MahiEar${quizTitle ? ` · ${quizTitle}` : ''}`;
 }
 
 function enter(i: number, autoplay: boolean, cancelAdvance = false): void {

@@ -1,7 +1,9 @@
 import { useEffect } from 'preact/hooks';
 import { passive, takeOver } from '../lib/tabs';
-import { dismissNotice, navigate, notices, screen, toasts } from '../state';
+import { isQuizRoute } from '../lib/routes';
+import { catalogState, dismissNotice, navigate, notices, screen, toasts } from '../state';
 import { leave } from '../prep';
+import { Chooser } from './Chooser';
 import { Boundary, Button, Dialog } from './common';
 import { ConfirmHost, dismissConfirm } from './confirm';
 import { DataNotice } from './DataNotice';
@@ -19,7 +21,12 @@ import { Stats } from './Stats';
 
 function Current() {
   const s = screen.value;
+  if (isQuizRoute(s) && catalogState.value === 'missing') return <NotFound />;
   switch (s.name) {
+    case 'chooser':
+      return <Chooser />;
+    case 'home':
+      return <Home />;
     case 'prep':
       return <Prep />;
     case 'finish':
@@ -36,10 +43,8 @@ function Current() {
       return <DataPage />;
     case 'order':
       return <OrderPage />;
-    case 'notfound':
-      return <NotFound />;
     default:
-      return <Home />;
+      return <NotFound />;
   }
 }
 

@@ -1,7 +1,7 @@
 import { signal } from '@preact/signals';
 import { engine } from '../audio/engine';
 import { reportError } from './log';
-import { audioUrl, type Catalog } from './manifest';
+import { audioUrl } from './manifest';
 
 export const AUDIO_CACHE = 'mahiear-audio-v1';
 export const TEMP_CACHE = 'mahiear-audio-temp-v1';
@@ -13,7 +13,7 @@ export const offline = signal<{ state: OfflineState; done: number; total: number
 
 let generation = 0;
 let persistAsked = false;
-let current: { cat: Catalog; enabled: boolean } | null = null;
+let current: { ids: readonly string[]; enabled: boolean } | null = null;
 let wired = false;
 
 const supported = () => typeof caches !== 'undefined';
@@ -27,14 +27,16 @@ function wire(): void {
 }
 
 function restart(): void {
-  if (current && offline.value.state !== 'downloading') void syncOffline(current.cat, current.enabled);
+  if (current && offline.value.state !== 'downloading') void syncOffline(current.ids, current.enabled);
 }
 
-export async function syncOffline(cat: Catalog, enabled: boolean): Promise<void> {
+// ids of every quiz opened on this device, so switching quizzes keeps the others offline
+export async function syncOffline(ids: readonly string[], enabled: boolean): Promise<void> {
   wire();
-  current = { cat, enabled };
+  ids = [...new Set(ids)];
+  current = { ids, enabled };
   const gen = ++generation;
-  const total = cat.manifest.tracks.length;
+  const total = ids.length;
   if (!supported()) {
     offline.value = { state: 'unsupported', done: 0, total };
     return;
@@ -51,7 +53,7 @@ export async function syncOffline(cat: Catalog, enabled: boolean): Promise<void>
       void navigator.storage.persist().catch(() => false);
     }
     const cache = await caches.open(AUDIO_CACHE);
-    const wanted = new Set(cat.manifest.tracks.map((t) => new URL(audioUrl(t.id), location.href).href));
+    const wanted = new Set(ids.map((id) => new URL(audioUrl(id), location.href).href));
     const keys = await cache.keys();
     for (const k of keys) if (!wanted.has(k.url)) await cache.delete(k);
     const have = new Set(keys.map((k) => k.url).filter((u) => wanted.has(u)));
@@ -59,12 +61,12 @@ export async function syncOffline(cat: Catalog, enabled: boolean): Promise<void>
     offline.value = { state: done === total ? 'done' : 'downloading', done, total };
 
     let failures = 0;
-    for (const t of cat.manifest.tracks) {
-      const url = new URL(audioUrl(t.id), location.href).href;
+    for (const id of ids) {
+      const url = new URL(audioUrl(id), location.href).href;
       if (have.has(url)) continue;
       for (;;) {
         if (gen !== generation) return;
-        while (engine.status.value === 'loading' && engine.current.value !== t.id) {
+        while (engine.status.value === 'loading' && engine.current.value !== id) {
           await sleep(500);
           if (gen !== generation) return;
         }

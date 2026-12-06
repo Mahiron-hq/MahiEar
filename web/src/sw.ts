@@ -11,7 +11,7 @@ const AUDIO_CACHES = ['mahiear-audio-v1', 'mahiear-audio-temp-v1'];
 const AUDIO = /^\/a\/[0-9a-f]{24}\.mp3$/;
 // keep in sync with lib/routes.ts
 const APP_ROUTE =
-  /^\/(?:|index\.html|prep|prep\/selective|prep\/result|prep\/selective\/result|select|playlist|playlist\/[0-9a-f]{24}|settings|stats|data)\/?$/;
+  /^\/(?:|index\.html|settings|data|order|(?:(?!(?:a|api|assets|errors|icons|prep|select|playlist|stats|settings|data|order|index|admin|static|well-known)(?:\/|$))(?=[a-z0-9-]{1,64}(?:\/|$))[a-z0-9]+(?:-[a-z0-9]+)*(?:\/(?:prep|prep\/selective|prep\/random|prep\/result|prep\/selective\/result|prep\/random\/result|select|playlist|playlist\/[0-9a-f]{24}|stats))?)|prep|prep\/selective|prep\/random|prep\/result|prep\/selective\/result|prep\/random\/result|select|playlist|playlist\/[0-9a-f]{24}|stats)\/?$/;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

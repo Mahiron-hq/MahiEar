@@ -7,13 +7,13 @@ use arc_swap::ArcSwap;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
-use mahiear_server::catalog::Manifest;
 use mahiear_server::config::Config;
-use mahiear_server::db::{self, Db};
-use mahiear_server::http::{self, AppState, Limits};
-use mahiear_server::library::{Library, unix_now};
+use mahiear_server::db::Db;
+use mahiear_server::http::{self, AppState, Limits, PdfCache};
+use mahiear_server::library::Library;
 use mahiear_server::media::Tools;
 use mahiear_server::notify::Notifier;
+use mahiear_server::quiz::Site;
 use mahiear_server::report::{self, Schedule};
 
 #[tokio::main]
@@ -32,7 +32,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("creating {}", cfg.library_dir.display()))?;
     let db = Db::open(&cfg.data_dir.join("stats.sqlite")).context("opening statistics database")?;
 
-    let current = Arc::new(ArcSwap::from_pointee(Manifest::empty()));
+    let site = Arc::new(ArcSwap::from_pointee(Site::default()));
     let notifier = Notifier::new(Arc::clone(&db));
     let library = Arc::new(Library {
         tools: Tools {
@@ -42,19 +42,10 @@ async fn main() -> anyhow::Result<()> {
         source_dir: cfg.library_dir.clone(),
         data_dir: cfg.data_dir.clone(),
         db: Arc::clone(&db),
-        current: Arc::clone(&current),
+        site: Arc::clone(&site),
         notifier: notifier.clone(),
     });
-
-    match library.load_published() {
-        Some(m) => {
-            let for_db = m.clone();
-            db.call(move |c| db::apply_set(c, &for_db, unix_now()))
-                .await?;
-            current.store(Arc::new(m));
-        }
-        None => tracing::info!("no published set yet, processing the library in the background"),
-    }
+    library.load_published().await;
 
     let cancel = CancellationToken::new();
     let limits = Arc::new(Limits::default());
@@ -63,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
     tasks.spawn(notifier.clone().run(cfg.telegram.clone(), cancel.clone()));
     tasks.spawn(report::run_reports(
         Arc::clone(&db),
+        Arc::clone(&site),
         notifier,
         Schedule {
             at: cfg.report_time,
@@ -107,11 +99,12 @@ async fn main() -> anyhow::Result<()> {
 
     let app = http::router(AppState {
         db,
-        current,
+        site,
         audio_dir: library.audio_dir(),
         web_dir: cfg.web_dir.clone(),
         public_url: cfg.public_url.clone().map(Arc::from),
         limits,
+        pdfs: Arc::new(PdfCache::default()),
     });
     let mut fds = listenfd::ListenFd::from_env();
     let shutdown = cancel.clone();

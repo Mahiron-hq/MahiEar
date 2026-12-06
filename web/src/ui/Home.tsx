@@ -10,10 +10,10 @@ import {
   RotateCcw,
   Settings,
   Shuffle,
-  Sparkles,
 } from 'lucide-preact';
-import { excerpts, times } from '../lib/format';
+import { excerpts, times, works } from '../lib/format';
 import { offline } from '../lib/offline';
+import { quizMeta } from '../lib/quizzes';
 import { FULL_LABEL, RANDOM_LABEL, type RunKind } from '../lib/runs';
 import { stats } from '../lib/stats';
 import { resumeRun, startRun, unfinished } from '../prep';
@@ -86,6 +86,7 @@ export function Home() {
   const sel = c ? unfinished('selective') : null;
   const rnd = c ? unfinished('random') : null;
   const done = stats.value.completedRuns;
+  const meta = quizMeta.value;
 
   const restart = async (kind: RunKind) => {
     const ok = await confirmAsk('Начать заново?', 'Текущий прогон будет сброшен, порядок отрывков составится заново.', 'Начать заново');
@@ -95,15 +96,21 @@ export function Home() {
   return (
     <div class="screen home">
       <header class="brand">
-        <span class="wordmark">MahiEar</span>
+        <Link to={{ name: 'chooser' }} class="wordmark">
+          MahiEar
+        </Link>
         <OfflineBadge />
       </header>
 
       <section class="hero">
-        <h1 class="hero-title">Подготовка к музыкальной викторине</h1>
+        <Link to={{ name: 'chooser' }} class="home-quiz-link">
+          ← Все викторины
+        </Link>
+        <h1 class="hero-title">{meta?.title ?? 'Подготовка к музыкальной викторине'}</h1>
+        {meta?.finished && <span class="quiz-badge">Подготовка завершена</span>}
         {c ? (
           <p class="hero-meta">
-            {excerpts(c.manifest.tracks.length)} · произведений: {c.manifest.blocks.length}
+            {excerpts(c.manifest.tracks.length)} · {works(c.manifest.blocks.length)}
           </p>
         ) : (
           <p class="hero-meta">{state === 'error' ? 'Не удалось загрузить список отрывков' : 'Загрузка…'}</p>
@@ -217,14 +224,6 @@ export function Home() {
           <Settings {...ICON} />
           <span class="menu-text">
             <span class="menu-label">Настройки</span>
-          </span>
-          <ChevronRight {...ICON} />
-        </Link>
-        <Link to={{ name: 'order' }} class="menu-item">
-          <Sparkles {...ICON} />
-          <span class="menu-text">
-            <span class="menu-label">Заказать подготовку к своей викторине</span>
-            <span class="menu-hint">Такой же тренажёр под ваш список произведений</span>
           </span>
           <ChevronRight {...ICON} />
         </Link>

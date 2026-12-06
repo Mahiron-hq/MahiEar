@@ -1,19 +1,20 @@
 import { useMemo, useState } from 'preact/hooks';
 import { excerpts } from '../lib/format';
+import { qkey } from '../lib/quizzes';
 import { load, save } from '../lib/storage';
 import { cat, navigate } from '../state';
 import { Button, TopBar } from './common';
 import { Footer } from './Footer';
 import { startSelective } from './Home';
 
-const KEY = 'mahiear.selection.v1';
+const key = () => qkey('selection.v1');
 
 function blockKey(composer: string, work: string): string {
   return `${composer}\u0000${work}`;
 }
 
 function loadSelection(): Set<string> | null {
-  const l = load(KEY, (raw) => (Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? (raw as string[]) : null));
+  const l = load(key(), (raw) => (Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? (raw as string[]) : null));
   return l.status === 'ok' ? new Set(l.value) : null;
 }
 
@@ -34,7 +35,7 @@ export function Selective() {
 
   const update = (next: Set<string>) => {
     setChosen(next);
-    save(KEY, [...next]);
+    save(key(), [...next]);
   };
   const toggle = (k: string) => {
     const n = new Set(chosen);

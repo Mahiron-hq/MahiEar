@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -15,6 +16,7 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use governor::{DefaultDirectRateLimiter, DefaultKeyedRateLimiter, Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use tower::ServiceExt;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
@@ -26,6 +28,9 @@ use crate::content;
 use crate::db::{self, Db, Event, EventKind};
 use crate::library::unix_now;
 use crate::pages;
+use crate::pages::Page;
+use crate::pdf;
+use crate::quiz::{self, Site};
 
 const MAX_EVENTS_PER_BATCH: usize = 200;
 const MAX_BODY: usize = 32 * 1024;
@@ -95,19 +100,27 @@ impl Limits {
     }
 }
 
+type CachedPdf = (String, Arc<Vec<u8>>);
+
+#[derive(Default)]
+pub struct PdfCache(Mutex<HashMap<String, CachedPdf>>);
+
 #[derive(Clone)]
 pub struct AppState {
     pub db: Arc<Db>,
-    pub current: Arc<ArcSwap<Manifest>>,
+    pub site: Arc<ArcSwap<Site>>,
     pub audio_dir: PathBuf,
     pub web_dir: PathBuf,
     pub public_url: Option<Arc<str>>,
     pub limits: Arc<Limits>,
+    pub pdfs: Arc<PdfCache>,
 }
 
 pub fn router(state: AppState) -> Router {
     let api = Router::new()
-        .route("/api/manifest", get(manifest))
+        .route("/api/manifest", get(legacy_manifest))
+        .route("/api/quizzes", get(quiz_list))
+        .route("/api/quizzes/{code}/manifest", get(quiz_manifest))
         .route("/api/events", post(events))
         .route("/api/log", post(client_log))
         .route("/api/health", get(|| async { "ok" }))
@@ -137,6 +150,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index_page))
         .route("/index.html", get(index_page))
         .route("/a/{file}", get(audio))
+        .route("/{code}/list.pdf", get(pdf_list))
         .route("/sitemap.xml", get(sitemap))
         .route("/llms.txt", get(llms))
         .fallback_service(web)
@@ -185,6 +199,18 @@ fn public_base(st: &AppState, headers: &HeaderMap) -> String {
 }
 
 async fn app_page(st: &AppState, path: &str, headers: &HeaderMap) -> Response {
+    let site = st.site.load_full();
+    let page = pages::resolve(path, &site);
+    if let Page::Redirect(to) = &page {
+        return (
+            StatusCode::MOVED_PERMANENTLY,
+            [
+                (header::LOCATION, to.clone()),
+                (header::CACHE_CONTROL, "no-cache".to_owned()),
+            ],
+        )
+            .into_response();
+    }
     let shell = match tokio::fs::read_to_string(st.web_dir.join("index.html")).await {
         Ok(s) => s,
         Err(e) => {
@@ -192,28 +218,11 @@ async fn app_page(st: &AppState, path: &str, headers: &HeaderMap) -> Response {
             return error_page(&st.web_dir, StatusCode::SERVICE_UNAVAILABLE).await;
         }
     };
-    let norm = if path.len() > 1 {
-        path.strip_suffix('/').unwrap_or(path)
-    } else {
-        path
-    };
-    let norm = if norm == "/index.html" { "/" } else { norm };
-    let set = st.current.load_full();
-    let track = norm
-        .strip_prefix("/playlist/")
-        .map(|id| set.tracks.iter().find(|t| t.id == id));
-    let mut meta = pages::meta_for(if matches!(track, Some(None)) {
-        "/missing"
-    } else {
-        norm
-    });
-    if let Some(Some(t)) = track {
-        meta.title = format!("{} · MahiEar", t.title()).into();
-    }
+    let meta = pages::meta_for(&page);
     let base = public_base(st, headers);
-    let about = content::about(if meta.found { norm } else { "/missing" }, &set);
+    let about = content::about(&page, &site);
     let ld = if meta.found {
-        content::structured(norm, &set, &base, meta.description)
+        content::structured(&page, &site, &base, &meta.description)
     } else {
         Vec::new()
     };
@@ -247,28 +256,20 @@ async fn app_page(st: &AppState, path: &str, headers: &HeaderMap) -> Response {
     res
 }
 
+// any address the app itself can show; unknown quiz codes are decided later
 pub fn is_app_route(path: &str) -> bool {
-    let p = if path.len() > 1 {
-        path.strip_suffix('/').unwrap_or(path)
-    } else {
-        path
+    let p = pages::normalize(path);
+    if matches!(p, "/" | "/settings" | "/data" | "/order") {
+        return true;
+    }
+    let Some(rest) = p.strip_prefix('/') else {
+        return false;
     };
-    matches!(
-        p,
-        "/" | "/index.html"
-            | "/prep"
-            | "/prep/selective"
-            | "/prep/result"
-            | "/prep/selective/result"
-            | "/prep/random"
-            | "/prep/random/result"
-            | "/select"
-            | "/playlist"
-            | "/settings"
-            | "/stats"
-            | "/data"
-            | "/order"
-    ) || p.strip_prefix("/playlist/").is_some_and(is_audio_id)
+    let (first, sub) = rest.split_once('/').unwrap_or((rest, ""));
+    if quiz::is_code(first) && pages::is_quiz_view(sub) {
+        return true;
+    }
+    pages::is_quiz_view(rest) && !rest.is_empty()
 }
 
 fn looks_like_file(path: &str) -> bool {
@@ -412,7 +413,7 @@ async fn headers(req: Request, next: Next) -> Response {
 async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> Response {
     (
         [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
-        content::sitemap(&public_base(&st, &headers)),
+        content::sitemap(&st.site.load(), &public_base(&st, &headers)),
     )
         .into_response()
 }
@@ -420,19 +421,25 @@ async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> Response {
 async fn llms(State(st): State<AppState>, headers: HeaderMap) -> Response {
     (
         [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        content::llms(&st.current.load(), &public_base(&st, &headers)),
+        content::llms(&st.site.load(), &public_base(&st, &headers)),
     )
         .into_response()
 }
 
-async fn manifest(State(st): State<AppState>, req_headers: HeaderMap) -> Response {
-    let m = st.current.load_full();
-    let etag = format!("\"{}\"", m.version);
-    if req_headers
+fn not_modified(req_headers: &HeaderMap, etag: &str) -> bool {
+    req_headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
-        == Some(etag.as_str())
-    {
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag))
+}
+
+async fn legacy_manifest(State(st): State<AppState>, req_headers: HeaderMap) -> Response {
+    let site = st.site.load_full();
+    let Some(q) = site.legacy() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let etag = format!("\"{}\"", q.manifest.version);
+    if not_modified(&req_headers, &etag) {
         return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
     }
     (
@@ -440,15 +447,178 @@ async fn manifest(State(st): State<AppState>, req_headers: HeaderMap) -> Respons
             (header::ETAG, etag),
             (header::CACHE_CONTROL, "no-cache".to_owned()),
         ],
-        Json(&*m),
+        Json(&*q.manifest),
     )
         .into_response()
+}
+
+#[derive(Serialize)]
+struct QuizSummary<'a> {
+    code: &'a str,
+    title: &'a str,
+    finished: bool,
+    tracks: usize,
+    works: usize,
+}
+
+async fn quiz_list(State(st): State<AppState>) -> Response {
+    let site = st.site.load_full();
+    let quizzes: Vec<QuizSummary<'_>> = site
+        .listed()
+        .map(|q| QuizSummary {
+            code: &q.info.code,
+            title: &q.info.title,
+            finished: q.info.finished,
+            tracks: q.manifest.tracks.len(),
+            works: q.manifest.blocks.len(),
+        })
+        .collect();
+    (
+        [(header::CACHE_CONTROL, "no-cache")],
+        Json(serde_json::json!({ "quizzes": quizzes })),
+    )
+        .into_response()
+}
+
+#[derive(Serialize)]
+struct QuizManifest<'a> {
+    #[serde(flatten)]
+    manifest: &'a Manifest,
+    quiz: QuizHeader<'a>,
+}
+
+#[derive(Serialize)]
+struct QuizHeader<'a> {
+    code: &'a str,
+    title: &'a str,
+    finished: bool,
+}
+
+async fn quiz_manifest(
+    State(st): State<AppState>,
+    Path(code): Path<String>,
+    req_headers: HeaderMap,
+) -> Response {
+    let site = st.site.load_full();
+    let Some(q) = site.reachable(&code) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let header_hash = hex::encode(
+        &sha2::Sha256::digest(format!("{}\n{}", q.info.title, q.info.finished).as_bytes())[..4],
+    );
+    let etag = format!("\"{}-{header_hash}\"", q.manifest.version);
+    if not_modified(&req_headers, &etag) {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+    }
+    (
+        [
+            (header::ETAG, etag),
+            (header::CACHE_CONTROL, "no-cache".to_owned()),
+        ],
+        Json(QuizManifest {
+            manifest: &q.manifest,
+            quiz: QuizHeader {
+                code: &q.info.code,
+                title: &q.info.title,
+                finished: q.info.finished,
+            },
+        }),
+    )
+        .into_response()
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+async fn pdf_list(
+    State(st): State<AppState>,
+    Path(code): Path<String>,
+    req_headers: HeaderMap,
+) -> Response {
+    let site = st.site.load_full();
+    let Some(q) = site.reachable(&code) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let base = public_base(&st, &req_headers);
+    let stamp = hex::encode(
+        &sha2::Sha256::digest(
+            format!("{}\n{}\n{}", q.manifest.version, q.info.title, base).as_bytes(),
+        )[..8],
+    );
+    let etag = format!("\"{stamp}\"");
+    if not_modified(&req_headers, &etag) {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
+    }
+    let cached = st.pdfs.0.lock().ok().and_then(|c| {
+        c.get(&code)
+            .filter(|(s, _)| *s == stamp)
+            .map(|(_, b)| Arc::clone(b))
+    });
+    let bytes = match cached {
+        Some(b) => b,
+        None => {
+            let (info, manifest) = (q.info.clone(), Arc::clone(&q.manifest));
+            let rendered =
+                tokio::task::spawn_blocking(move || pdf::render(&info, &manifest, &base)).await;
+            match rendered {
+                Ok(Ok(b)) => {
+                    let b = Arc::new(b);
+                    if let Ok(mut c) = st.pdfs.0.lock() {
+                        c.insert(code.clone(), (stamp, Arc::clone(&b)));
+                    }
+                    b
+                }
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, "pdf rendering failed");
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "pdf task failed");
+                    return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                }
+            }
+        }
+    };
+    let name = format!("MahiEar – {} – список отрывков.pdf", q.info.title);
+    let disposition = format!(
+        "attachment; filename=\"mahiear-{code}.pdf\"; filename*=UTF-8''{}",
+        percent_encode(&name)
+    );
+    let mut res = (
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_owned()),
+            (header::CACHE_CONTROL, "no-cache".to_owned()),
+            (header::ETAG, etag),
+        ],
+        bytes.as_ref().clone(),
+    )
+        .into_response();
+    if let Ok(v) = HeaderValue::from_str(&disposition) {
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+    }
+    if !q.info.listed() {
+        res.headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+    }
+    res
 }
 
 async fn audio(State(st): State<AppState>, Path(file): Path<String>, req: Request) -> Response {
     let Some(id) = file.strip_suffix(".mp3").filter(|id| is_audio_id(id)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !st.site.load().audio_allowed(id) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let path = st.audio_dir.join(format!("{id}.mp3"));
     match ServeFile::new(&path).oneshot(req).await {
         Ok(mut res) => {
@@ -507,8 +677,17 @@ struct EventBatch {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 enum IncomingEvent {
-    Play { id: String, track: String },
-    Complete { id: String },
+    Play {
+        id: String,
+        track: String,
+        #[serde(default)]
+        quiz: Option<String>,
+    },
+    Complete {
+        id: String,
+        #[serde(default)]
+        quiz: Option<String>,
+    },
 }
 
 #[derive(Serialize)]
@@ -531,33 +710,38 @@ async fn events(
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
 
-    let current = st.current.load_full();
+    let site = st.site.load_full();
     let mut ack = Vec::with_capacity(batch.events.len());
     let mut accepted = Vec::new();
     let mut dropped = 0usize;
     for e in batch.events {
-        let (id, kind) = match e {
-            IncomingEvent::Play { id, track } => (id, EventKind::Play { track }),
-            IncomingEvent::Complete { id } => (id, EventKind::Complete),
+        let (id, quiz, track) = match e {
+            IncomingEvent::Play { id, track, quiz } => (id, quiz, Some(track)),
+            IncomingEvent::Complete { id, quiz } => (id, quiz, None),
         };
         let Ok(uuid) = uuid::Uuid::try_parse(&id) else {
             return StatusCode::BAD_REQUEST.into_response();
         };
         let id = uuid.hyphenated().to_string();
-        let plausible = match &kind {
-            EventKind::Play { track } => {
-                current.contains(track)
+        // clients from before several quizzes send no code
+        let code = quiz.unwrap_or_else(|| quiz::LEGACY_CODE.to_owned());
+        let target = site.reachable(&code);
+        let (kind, plausible) = match track {
+            Some(track) => {
+                let ok = target.is_some_and(|q| q.manifest.contains(&track))
                     && st.limits.plays.check_key(&ip).is_ok()
                     && st.limits.plays_daily.check_key(&ip).is_ok()
                     && st.limits.plays_total.check().is_ok()
-                    && st.limits.plays_total_daily.check().is_ok()
+                    && st.limits.plays_total_daily.check().is_ok();
+                (EventKind::Play { quiz: code, track }, ok)
             }
-            EventKind::Complete => {
-                !current.tracks.is_empty()
+            None => {
+                let ok = target.is_some_and(|q| !q.manifest.tracks.is_empty())
                     && st.limits.completions.check_key(&ip).is_ok()
                     && st.limits.completions_daily.check_key(&ip).is_ok()
                     && st.limits.completions_total.check().is_ok()
-                    && st.limits.completions_total_daily.check().is_ok()
+                    && st.limits.completions_total_daily.check().is_ok();
+                (EventKind::Complete { quiz: code }, ok)
             }
         };
         ack.push(id.clone());

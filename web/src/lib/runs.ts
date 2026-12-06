@@ -1,6 +1,7 @@
 import type { Catalog } from './manifest';
 import { blockSignature, freshOrder, freshShuffle } from './order';
 import { uuid } from './random';
+import { qkey } from './quizzes';
 import { load, remove, save } from './storage';
 
 export type RunKind = 'full' | 'selective' | 'random';
@@ -25,16 +26,8 @@ export interface Run {
   counted: boolean;
 }
 
-const KEYS: Record<RunKind, string> = {
-  full: 'mahiear.run.full.v1',
-  selective: 'mahiear.run.selective.v1',
-  random: 'mahiear.run.random.v1',
-};
-const LAST_ORDER: Record<RunKind, string> = {
-  full: 'mahiear.lastOrder.full.v1',
-  selective: 'mahiear.lastOrder.selective.v1',
-  random: 'mahiear.lastOrder.random.v1',
-};
+const runKey = (kind: RunKind) => qkey(`run.${kind}.v1`);
+const orderKey = (kind: RunKind) => qkey(`lastOrder.${kind}.v1`);
 
 export function parseRun(raw: unknown): Run | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -76,25 +69,25 @@ export function parseRun(raw: unknown): Run | null {
 }
 
 export function loadRun(kind: RunKind) {
-  return load(KEYS[kind], parseRun);
+  return load(runKey(kind), parseRun);
 }
 
 export function saveRun(run: Run): void {
-  save(KEYS[run.kind], run);
+  save(runKey(run.kind), run);
 }
 
 export function dropRun(kind: RunKind): void {
-  remove(KEYS[kind]);
+  remove(runKey(kind));
 }
 
 function lastOrder(kind: RunKind): string[] | null {
-  const l = load(LAST_ORDER[kind], (raw) => (Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? raw : null));
+  const l = load(orderKey(kind), (raw) => (Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? raw : null));
   return l.status === 'ok' ? (l.value as string[]) : null;
 }
 
 export function createRun(cat: Catalog, kind: RunKind, ids: readonly string[], label: string): Run {
   const order = kind === 'random' ? freshShuffle(ids, lastOrder(kind)) : freshOrder(cat, ids, lastOrder(kind));
-  save(LAST_ORDER[kind], order);
+  save(orderKey(kind), order);
   return {
     v: 1,
     id: uuid(),

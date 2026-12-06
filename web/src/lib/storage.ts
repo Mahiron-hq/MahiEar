@@ -56,6 +56,19 @@ export function save(key: string, value: unknown): void {
   }
 }
 
+export function storedKeys(): string[] {
+  const out = new Set(memory.keys());
+  try {
+    if (backend) for (let i = 0; i < backend.length; i++) {
+      const k = backend.key(i);
+      if (k) out.add(k);
+    }
+  } catch {
+    return [...out];
+  }
+  return [...out];
+}
+
 export function remove(key: string): void {
   if (!writable) return;
   memory.delete(key);

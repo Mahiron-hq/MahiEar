@@ -3,20 +3,22 @@ import './styles.css';
 import { effect } from '@preact/signals';
 import { render } from 'preact';
 import { engine } from './audio/engine';
-import { applyPendingIfSafe, initCatalog } from './lib/catalogLoader';
+import { applyPendingIfSafe, initCatalog, offlineIds } from './lib/catalogLoader';
 import { initQueue, setQueueActive } from './lib/events';
 import { installGlobalHandlers, reportError } from './lib/log';
 import type { Manifest } from './lib/manifest';
 import { syncOffline } from './lib/offline';
 import { dropRun, loadRun, rebase, RUN_KINDS, saveRun, stillValid } from './lib/runs';
+import { initQuizList, migrateLegacyKeys, quizMeta } from './lib/quizzes';
+import { isQuizRoute, titleFor } from './lib/routes';
 import { setWritable, storageProblem } from './lib/storage';
 import { initStats, pruneStats } from './lib/stats';
 import { initTabs, passive } from './lib/tabs';
 import { initPlaylist, resetPlaylist } from './playlist';
 import { onBackground, run } from './prep';
-import { installHistory, openInitialRoute } from './router';
+import { installHistory, onCatalogReady, openInitialRoute } from './router';
 import { initServiceWorker } from './pwa';
-import { cat, initSettings, notice, screen, settings, toast } from './state';
+import { cat, catalogState, initSettings, notice, screen, settings, toast } from './state';
 import { App } from './ui/App';
 import { focusScreen, trackInputMode } from './ui/focus';
 
@@ -24,11 +26,23 @@ import { focusScreen, trackInputMode } from './ui/focus';
 installGlobalHandlers();
 trackInputMode();
 
+try {
+  migrateLegacyKeys(localStorage);
+} catch (e) {
+  reportError(e, 'storage.migrate');
+}
+
 if (initSettings() === 'reset')
   notice('Настройки сброшены', 'Сохранённые настройки оказались повреждены, поэтому восстановлены значения по умолчанию.');
-if (initStats() === 'reset')
-  notice('Статистика сброшена', 'Сохранённая статистика оказалась повреждена и была очищена. Настройки сохранены.');
 initPlaylist();
+
+function onQuizSwitch(): void {
+  engine.stop();
+  run.value = null;
+  if (initStats() === 'reset')
+    notice('Статистика сброшена', 'Сохранённая статистика оказалась повреждена и была очищена. Настройки сохранены.');
+  resetPlaylist();
+}
 
 function checkRuns(next: Manifest): void {
   const c = cat.value;
@@ -61,7 +75,7 @@ function onCatalog(prev: Manifest | null, next: Manifest): void {
     resetPlaylist();
     if (prev.version !== next.version) toast('Набор отрывков обновлён');
   }
-  openInitialRoute();
+  onCatalogReady();
 }
 
 effect(() => {
@@ -81,13 +95,13 @@ effect(() => {
   }
   if (on !== lastOffline) {
     lastOffline = on;
-    void syncOffline(c, on);
+    void syncOffline(offlineIds(), on);
   }
 });
 
 effect(() => {
   const s = screen.value.name;
-  if (s === 'home' || s === 'settings' || s === 'stats' || s === 'selective') applyPendingIfSafe();
+  if (s === 'chooser' || s === 'home' || s === 'settings' || s === 'stats' || s === 'selective') applyPendingIfSafe();
   if (s !== 'prep') focusScreen();
 });
 
@@ -96,6 +110,12 @@ document.addEventListener('visibilitychange', () => {
     if (!settings.value.background && engine.playing) engine.pause();
     onBackground();
   } else onBackground();
+});
+
+effect(() => {
+  const s = screen.value;
+  document.title =
+    isQuizRoute(s) && catalogState.value === 'missing' ? titleFor({ name: 'notfound' }) : titleFor(s, quizMeta.value?.title ?? null);
 });
 
 installHistory();
@@ -119,8 +139,10 @@ void initTabs(() => {
 });
 
 initQueue();
+initQuizList();
 try {
-  initCatalog(onCatalog);
+  initCatalog(onCatalog, onQuizSwitch);
+  openInitialRoute();
 } catch (e) {
   reportError(e, 'catalog.init');
 }

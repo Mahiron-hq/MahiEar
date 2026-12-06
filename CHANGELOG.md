@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- Several quizzes on one site. `/` lists the quizzes; each quiz lives under its own address, for example `/weber-schubert/playlist`. A finished quiz is marked "Подготовка завершена".
+- Quiz list `library/quizzes.json` (code, title, visibility public/unlisted/hidden, finished, report daily/weekly). Without it the site serves the old quiz alone from the library root.
+- Excerpt list per quiz as a PDF download (`/<quiz>/list.pdf`, button in the playlist). Inter fonts (SIL OFL 1.1) are embedded.
+- API `/api/quizzes` and `/api/quizzes/<code>/manifest`.
+
+### Changed
+- Old addresses (`/prep...`, `/select`, `/playlist...`, `/stats`) move permanently to the old quiz.
+- Statistics, runs and server counters are kept per quiz; existing data is moved to the old quiz. Settings stay shared.
+- Reports per quiz: daily, or weekly on Monday for quizzes marked `weekly`.
+- Progress files use format 2; files of format 1 are loaded into the old quiz.
+- The order link is shown on `/` and in the footer only.
+- Tab titles name the quiz.
+- "Сбросить статистику" in the settings clears the statistics of every quiz.
+
 ## [0.1.1] - 2026-12-06
 
 ### Added

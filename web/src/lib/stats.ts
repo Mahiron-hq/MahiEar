@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import type { Answer } from './runs';
-import { load, save } from './storage';
+import { qkey, splitQuizKey } from './quizzes';
+import { load, remove, save, storedKeys } from './storage';
 
 export interface TrackStat {
   knew: number;
@@ -15,7 +16,7 @@ export interface Stats {
   tracks: Record<string, TrackStat>;
 }
 
-const KEY = 'mahiear.stats.v1';
+const key = () => qkey('stats.v1');
 
 const empty = (): Stats => ({ v: 1, completedRuns: 0, listens: 0, tracks: {} });
 
@@ -38,7 +39,7 @@ export function parseStats(raw: unknown): Stats | null {
 export const stats = signal<Stats>(empty());
 
 export function initStats(): 'ok' | 'reset' {
-  const l = load(KEY, parseStats);
+  const l = load(key(), parseStats);
   if (l.status === 'ok') {
     stats.value = l.value;
     return 'ok';
@@ -49,7 +50,7 @@ export function initStats(): 'ok' | 'reset' {
 
 function commit(next: Stats): void {
   stats.value = next;
-  save(KEY, next);
+  save(key(), next);
 }
 
 export function recordAnswer(id: string, prev: Answer | undefined, next: Answer): void {
@@ -73,7 +74,8 @@ export function recordListen(): void {
 }
 
 export function resetStats(): void {
-  commit(empty());
+  for (const k of storedKeys()) if (splitQuizKey(k)?.name === 'stats.v1') remove(k);
+  stats.value = empty();
 }
 
 export function pruneStats(keep: Set<string>): void {

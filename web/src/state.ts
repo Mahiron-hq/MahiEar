@@ -1,7 +1,8 @@
 import { signal } from '@preact/signals';
 import { engine } from './audio/engine';
 import type { Catalog } from './lib/manifest';
-import { parseRoute, pathFor, titleFor, type Route } from './lib/routes';
+import { quiz } from './lib/quizzes';
+import { isQuizCode, isQuizRoute, LEGACY_QUIZ, parseRoute, pathFor, type Route } from './lib/routes';
 import { DEFAULTS, migrateSettingsV1, parseSettings, sanitize, type Settings } from './lib/settings';
 import { load, remove, save } from './lib/storage';
 
@@ -9,7 +10,7 @@ export type Screen = Route;
 
 export const screen = signal<Screen>(parseRoute(location.pathname));
 export const cat = signal<Catalog | null>(null);
-export const catalogState = signal<'loading' | 'ready' | 'error'>('loading');
+export const catalogState = signal<'loading' | 'ready' | 'error' | 'missing'>('loading');
 export const settings = signal<Settings>(DEFAULTS);
 
 export interface Toast {
@@ -47,24 +48,41 @@ const SCREEN_KEY = 'mahiear.screen.v1';
 
 let fromHistory = false;
 
-type HistoryState = { home?: boolean } | null;
+// hub: path of the previous history entry when it is a menu; up: the previous entry is the quiz chooser
+type HistoryState = { hub?: string; up?: boolean } | null;
 
-export function navigate(next: Screen, replace = false): void {
+const isHub = (r: Screen) => r.name === 'chooser' || r.name === 'home';
+
+let hub: Screen = { name: 'chooser' };
+
+export function resolveRoute(next: Screen): Screen {
+  const cur = screen.value;
+  const own = isQuizRoute(cur) ? cur.quiz : undefined;
+  if (next.name === 'home' && !next.quiz) return own ? { name: 'home', quiz: own } : hub;
+  if (isQuizRoute(next) && !next.quiz) return { ...next, quiz: own ?? quiz.value ?? LEGACY_QUIZ };
+  return next;
+}
+
+export function navigate(target: Screen, replace = false): void {
   const prev = screen.value;
+  const next = resolveRoute(target);
   screen.value = next;
+  if (isHub(next)) hub = next;
   if (next.name !== 'notfound') save(SCREEN_KEY, next);
-  document.title = titleFor(next);
   if (fromHistory) return;
   const path = pathFor(next);
   const st = history.state as HistoryState;
   try {
-    if (next.name === 'home') {
-      if (!replace && st?.home && prev.name !== 'home') history.back();
-      else history.replaceState({}, '', path);
-    } else if (!replace && prev.name === 'home' && location.pathname === '/') {
-      history.pushState({ home: true }, '', path);
+    if (isHub(next)) {
+      if (!replace && st?.hub === path && !isHub(prev)) history.back();
+      else if (!replace && next.name === 'chooser' && prev.name === 'home' && st?.up) history.back();
+      else if (!replace && next.name === 'home' && prev.name === 'chooser' && location.pathname === '/')
+        history.pushState({ up: true }, '', path);
+      else history.replaceState({ up: st?.up ?? false }, '', path);
+    } else if (!replace && isHub(prev) && location.pathname === pathFor(prev)) {
+      history.pushState({ hub: location.pathname }, '', path);
     } else if (location.pathname !== path || replace) {
-      history.replaceState({ home: st?.home ?? false }, '', path);
+      history.replaceState({ hub: st?.hub }, '', path);
     }
   } catch {
     return;
@@ -84,8 +102,9 @@ export function savedScreen(): Screen | null {
   const l = load(SCREEN_KEY, (raw) => {
     if (!raw || typeof raw !== 'object') return null;
     const r = raw as Record<string, unknown>;
+    const code = typeof r.quiz === 'string' && isQuizCode(r.quiz) ? r.quiz : LEGACY_QUIZ;
     if ((r.name === 'prep' || r.name === 'finish') && (r.kind === 'full' || r.kind === 'selective' || r.kind === 'random'))
-      return { name: r.name, kind: r.kind } as Screen;
+      return { name: r.name, kind: r.kind, quiz: code } as Screen;
     return null;
   });
   return l.status === 'ok' ? l.value : null;

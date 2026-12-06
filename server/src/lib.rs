@@ -7,4 +7,6 @@ pub mod library;
 pub mod media;
 pub mod notify;
 pub mod pages;
+pub mod pdf;
+pub mod quiz;
 pub mod report;

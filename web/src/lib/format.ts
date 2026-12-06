@@ -16,6 +16,10 @@ export function excerpts(n: number): string {
   return `${n} ${plural(n, 'отрывок', 'отрывка', 'отрывков')}`;
 }
 
+export function works(n: number): string {
+  return `${n} ${plural(n, 'произведение', 'произведения', 'произведений')}`;
+}
+
 export function times(n: number): string {
   return `${n} ${plural(n, 'раз', 'раза', 'раз')}`;
 }
