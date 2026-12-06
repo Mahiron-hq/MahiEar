@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasAccess, parseAccount } from '../lib/account';
+import { hasAccess, parseAccount, parsePending } from '../lib/account';
 
 describe('account from the server', () => {
   it('parses a signed-in visitor', () => {
@@ -34,5 +34,23 @@ describe('account from the server', () => {
     expect(parseAccount(null)).toBeNull();
     expect(parseAccount('x')).toBeNull();
     expect(parseAccount({ user: { name: '' } })?.user).toBeNull();
+  });
+});
+
+describe('login started before a reload', () => {
+  const now = 1_000_000_000;
+  const url = 'https://t.me/MahiEar_access_bot?start=login_ABCD2345';
+
+  it('is resumed while it can still be confirmed', () => {
+    expect(parsePending({ url, code: 'ABCD-2345', started: now - 60_000 }, now)).toEqual({ url, code: 'ABCD-2345', started: now - 60_000 });
+    expect(parsePending({ url, code: '<b>', started: now }, now)).toEqual({ url, code: null, started: now });
+  });
+
+  it('is dropped when old, foreign or broken', () => {
+    expect(parsePending({ url, code: null, started: now - 5 * 60_000 - 1 }, now)).toBeNull();
+    expect(parsePending({ url, code: null, started: now + 1 }, now)).toBeNull();
+    expect(parsePending({ url: 'https://example.com/x', code: null, started: now }, now)).toBeNull();
+    expect(parsePending({ url, started: 'x' }, now)).toBeNull();
+    expect(parsePending(null, now)).toBeNull();
   });
 });

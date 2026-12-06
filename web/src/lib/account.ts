@@ -26,6 +26,7 @@ export const accountState = signal<'loading' | 'ready' | 'offline'>('loading');
 export const login = signal<{ state: LoginState; url: string | null; code: string | null }>({ state: 'idle', url: null, code: null });
 
 const KEY = 'mahiear.account.v1';
+const PENDING_KEY = 'mahiear.login.v1';
 const POLL_MS = 2000;
 const LOGIN_MS = 5 * 60_000;
 
@@ -56,6 +57,23 @@ export function parseAccount(raw: unknown): Account | null {
   return { login: r.login === true, user, access: user ? access : {}, sessions: user ? sessions : [] };
 }
 
+export interface PendingLogin {
+  url: string;
+  code: string | null;
+  started: number;
+}
+
+const isCode = (v: unknown): v is string => typeof v === 'string' && /^[A-Z0-9-]{4,12}$/.test(v);
+
+// a login started before a reload or in another tab, while it can still be confirmed
+export function parsePending(raw: unknown, now = Date.now()): PendingLogin | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.url !== 'string' || !r.url.startsWith('https://t.me/') || r.url.length > 200) return null;
+  if (typeof r.started !== 'number' || r.started > now || now - r.started > LOGIN_MS) return null;
+  return { url: r.url, code: isCode(r.code) ? r.code : null, started: r.started };
+}
+
 export function hasAccess(code: string | null, a: Account | null = account.value): boolean {
   return !!code && a?.access[code] === 'granted';
 }
@@ -83,6 +101,7 @@ function set(next: Account | null): void {
 export function initAccount(): void {
   const l = load(KEY, parseAccount);
   if (l.status === 'ok') account.value = l.value;
+  resumeLogin();
   void refreshAccount();
   window.addEventListener('online', () => void refreshAccount());
   document.addEventListener('visibilitychange', () => {
@@ -119,33 +138,49 @@ async function post(url: string, body: unknown): Promise<Response> {
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let loginStarted = 0;
 
-export async function startLogin(code: string | null): Promise<void> {
+function resumeLogin(): void {
+  const p = load(PENDING_KEY, (raw) => parsePending(raw));
+  if (p.status !== 'ok' || account.value?.user) {
+    if (p.status !== 'missing') remove(PENDING_KEY);
+    return;
+  }
+  loginStarted = p.value.started;
+  login.value = { state: 'waiting', url: p.value.url, code: p.value.code };
+  void pollLogin();
+}
+
+function endLogin(state: LoginState): void {
   clearTimeout(pollTimer);
-  login.value = { state: 'starting', url: null, code: null };
+  remove(PENDING_KEY);
+  login.value = { state, url: null, code: null };
+}
+
+export async function startLogin(code: string | null): Promise<void> {
+  endLogin('starting');
   try {
     const res = await post('/api/auth/start', code ? { quiz: code } : {});
     if (!res.ok) throw new Error(`start status ${res.status}`);
     const body = (await res.json()) as { url?: unknown; code?: unknown };
     if (typeof body.url !== 'string' || !body.url.startsWith('https://t.me/')) throw new Error('bad login url');
-    const typed = typeof body.code === 'string' && /^[A-Z0-9-]{4,12}$/.test(body.code) ? body.code : null;
+    const typed = isCode(body.code) ? body.code : null;
     loginStarted = Date.now();
+    save(PENDING_KEY, { url: body.url, code: typed, started: loginStarted });
     login.value = { state: 'waiting', url: body.url, code: typed };
     pollTimer = setTimeout(() => void pollLogin(), POLL_MS);
   } catch {
-    login.value = { state: 'failed', url: null, code: null };
+    endLogin('failed');
   }
 }
 
 export function cancelLogin(): void {
-  clearTimeout(pollTimer);
-  login.value = { state: 'idle', url: null, code: null };
+  endLogin('idle');
 }
 
 export async function pollLogin(): Promise<void> {
   clearTimeout(pollTimer);
   if (login.value.state !== 'waiting') return;
   if (Date.now() - loginStarted > LOGIN_MS + 30_000) {
-    login.value = { state: 'expired', url: null, code: null };
+    endLogin('expired');
     return;
   }
   let state = 'waiting';
@@ -157,10 +192,13 @@ export async function pollLogin(): Promise<void> {
   }
   if (login.value.state !== 'waiting') return;
   if (state === 'ok') {
-    login.value = { state: 'idle', url: null, code: null };
+    endLogin('idle');
     await refreshAccount();
   } else if (state === 'cancelled' || state === 'expired') {
-    login.value = { state, url: null, code: null };
+    // another tab may have finished this login already
+    await refreshAccount();
+    if (login.value.state !== 'waiting') return;
+    endLogin(account.value?.user ? 'idle' : state);
   } else if (document.visibilityState === 'visible') {
     pollTimer = setTimeout(() => void pollLogin(), POLL_MS);
   }

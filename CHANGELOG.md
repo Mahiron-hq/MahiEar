@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.1] - 2026-12-06
+
+### Fixed
+- Telegram login no longer gets lost when the page reloads or is opened again while the login is being confirmed in the bot (phones often reload a tab after switching to Telegram). The page picks up the started login and finishes it by itself; in another tab too.
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
