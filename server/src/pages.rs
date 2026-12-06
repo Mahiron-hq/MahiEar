@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
@@ -6,14 +8,14 @@ use crate::catalog::is_audio_id;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageMeta {
-    pub title: &'static str,
+    pub title: Cow<'static, str>,
     pub description: &'static str,
     pub canonical: Option<&'static str>,
     pub indexable: bool,
     pub found: bool,
 }
 
-const SITE_DESCRIPTION: &str = "Узнавайте музыкальные отрывки на слух: полный прогон в случайном порядке, самопроверка, плейлист и работа без интернета.";
+pub const SITE_DESCRIPTION: &str = "Узнавайте музыкальные отрывки на слух: полный прогон в случайном порядке, самопроверка, плейлист и работа без интернета.";
 const PREP_DESCRIPTION: &str =
     "Тренировка узнавания музыкальных отрывков на слух. Название каждого отрывка скрыто до ответа.";
 
@@ -24,7 +26,7 @@ fn page(
     indexable: bool,
 ) -> PageMeta {
     PageMeta {
-        title,
+        title: Cow::Borrowed(title),
         description,
         canonical: Some(canonical),
         indexable,
@@ -45,10 +47,10 @@ pub fn meta_for(path: &str) -> PageMeta {
             "/",
             true,
         ),
-        "/prep" | "/prep/selective" => {
+        "/prep" | "/prep/selective" | "/prep/random" => {
             page("Подготовка · MahiEar", PREP_DESCRIPTION, "/prep", false)
         }
-        "/prep/result" | "/prep/selective/result" => {
+        "/prep/result" | "/prep/selective/result" | "/prep/random/result" => {
             page("Итоги · MahiEar", PREP_DESCRIPTION, "/prep", false)
         }
         "/select" => page(
@@ -75,6 +77,12 @@ pub fn meta_for(path: &str) -> PageMeta {
             "/stats",
             false,
         ),
+        "/order" => page(
+            "Заказать подготовку к музыкальной викторине · MahiEar",
+            "Тренажёр как MahiEar под список произведений вашей викторины: 10 000 ₽, до 150 отрывков, срок до трёх дней.",
+            "/order",
+            true,
+        ),
         "/data" => page(
             "О данных · MahiEar",
             "Что MahiEar хранит на устройстве и на сервере и как удалить эти данные.",
@@ -88,7 +96,7 @@ pub fn meta_for(path: &str) -> PageMeta {
             false,
         ),
         _ => PageMeta {
-            title: "Страница не найдена · MahiEar",
+            title: Cow::Borrowed("Страница не найдена · MahiEar"),
             description: "Такой страницы на сайте MahiEar нет.",
             canonical: None,
             indexable: false,
@@ -103,8 +111,8 @@ fn escape(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
-pub fn head_tags(meta: &PageMeta, base: &str) -> String {
-    let title = escape(meta.title);
+pub fn head_tags(meta: &PageMeta, base: &str, ld: &[serde_json::Value]) -> String {
+    let title = escape(&meta.title);
     let desc = escape(meta.description);
     let image = format!("{base}/og-image.png");
     let alt = "Надпись MahiEar и подпись «Подготовка к музыкальной викторине» на тёмном фоне";
@@ -140,50 +148,48 @@ pub fn head_tags(meta: &PageMeta, base: &str) -> String {
         t.push(format!(r#"<meta property="og:url" content="{url}" />"#));
         t.push(format!(r#"<link rel="canonical" href="{url}" />"#));
     }
-    if meta.canonical == Some("/") {
-        t.push(structured_data(base));
+    for v in ld {
+        let json = v.to_string().replace('<', "\\u003c");
+        t.push(format!(
+            r#"<script type="application/ld+json">{json}</script>"#
+        ));
     }
     t.join("\n    ")
 }
-fn structured_data(base: &str) -> String {
-    let data = serde_json::json!({
-        "@context": "https://schema.org",
-        "@type": "WebApplication",
-        "name": "MahiEar",
-        "url": format!("{base}/"),
-        "description": SITE_DESCRIPTION,
-        "inLanguage": "ru",
-        "applicationCategory": "EducationalApplication",
-        "operatingSystem": "Any",
-        "browserRequirements": "Requires JavaScript",
-        "isAccessibleForFree": true,
-        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "RUB"},
-        "image": format!("{base}/og-image.png"),
-        "license": "https://creativecommons.org/licenses/by-nc-sa/4.0/",
-        "sameAs": ["https://github.com/Mahiron-hq/MahiEar"],
-        "author": {
-            "@type": "Person",
-            "name": "Lev Burmistrov",
-            "alternateName": "Mahiron-hq",
-            "url": "https://github.com/Mahiron-hq",
-        },
-    });
-    let json = data.to_string().replace('<', "\\u003c");
-    format!(r#"<script type="application/ld+json">{json}</script>"#)
+
+const ABOUT_START: &str = "<!--about-->";
+const ABOUT_END: &str = "<!--/about-->";
+
+fn replace_about(html: String, about: Option<&str>) -> String {
+    let Some(about) = about else { return html };
+    match (html.find(ABOUT_START), html.find(ABOUT_END)) {
+        (Some(a), Some(b)) if a < b => {
+            format!("{}{}{}", &html[..a + ABOUT_START.len()], about, &html[b..])
+        }
+        _ => html,
+    }
 }
 
-pub fn render(shell: &str, meta: &PageMeta, base: &str) -> String {
-    let tags = head_tags(meta, base);
-    if let (Some(start), Some(end)) = (shell.find("<title>"), shell.find("</title>"))
+pub fn render(
+    shell: &str,
+    meta: &PageMeta,
+    base: &str,
+    ld: &[serde_json::Value],
+    about: Option<&str>,
+) -> String {
+    let tags = head_tags(meta, base, ld);
+    let html = if let (Some(start), Some(end)) = (shell.find("<title>"), shell.find("</title>"))
         && start < end
     {
         let end = end + "</title>".len();
-        return format!("{}{}{}", &shell[..start], tags, &shell[end..]);
-    }
-    match shell.find("</head>") {
-        Some(i) => format!("{}{}\n  {}", &shell[..i], tags, &shell[i..]),
-        None => shell.to_owned(),
-    }
+        format!("{}{}{}", &shell[..start], tags, &shell[end..])
+    } else {
+        match shell.find("</head>") {
+            Some(i) => format!("{}{}\n  {}", &shell[..i], tags, &shell[i..]),
+            None => shell.to_owned(),
+        }
+    };
+    replace_about(html, about)
 }
 pub fn inline_style_hashes(html: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -209,7 +215,13 @@ mod tests {
 
     #[test]
     fn every_page_gets_full_preview_tags() {
-        let html = render(SHELL, &meta_for("/playlist"), "https://ear.example");
+        let html = render(
+            SHELL,
+            &meta_for("/playlist"),
+            "https://ear.example",
+            &[],
+            None,
+        );
         for needle in [
             "<title>Плейлист · MahiEar</title>",
             r#"property="og:title" content="Плейлист · MahiEar""#,
@@ -241,9 +253,27 @@ mod tests {
     fn unknown_pages_are_not_found_and_noindex() {
         let m = meta_for("/wdsf");
         assert!(!m.found && !m.indexable && m.canonical.is_none());
-        let html = render(SHELL, &m, "https://ear.example");
+        let html = render(SHELL, &m, "https://ear.example", &[], None);
         assert!(html.contains(r#"content="noindex, follow""#));
         assert!(!html.contains("og:url"));
+    }
+
+    #[test]
+    fn about_block_is_replaced() {
+        let shell =
+            "<html><head><title>x</title></head><body><!--about-->old<!--/about--></body></html>";
+        let html = render(
+            shell,
+            &meta_for("/"),
+            "https://ear.example",
+            &[],
+            Some("<h1>new</h1>"),
+        );
+        assert!(html.contains("<!--about--><h1>new</h1><!--/about-->"));
+        assert!(!html.contains("old"));
+        let ld = [serde_json::json!({"name": "</script>"})];
+        let html = render(shell, &meta_for("/"), "https://ear.example", &ld, None);
+        assert!(html.contains("\\u003c/script>") && html.contains("old"));
     }
 
     #[test]

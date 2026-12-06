@@ -63,6 +63,9 @@ describe('stored data', () => {
   it('validates stats', () => {
     expect(parseStats({ v: 1, completedRuns: 2, tracks: { a: { knew: 1, didnt: 0, last: 'knew' } } })).not.toBeNull();
     expect(parseStats({ v: 1, completedRuns: -1, tracks: {} })).toBeNull();
+    expect(parseStats({ v: 1, completedRuns: 0, tracks: {} })?.listens).toBe(0);
+    expect(parseStats({ v: 1, completedRuns: 0, listens: 7, tracks: {} })?.listens).toBe(7);
+    expect(parseStats({ v: 1, completedRuns: 0, listens: 1.5, tracks: {} })).toBeNull();
     expect(parseStats({ v: 1, completedRuns: 0, tracks: { a: { knew: 1, didnt: 0, last: 'maybe' } } })).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022
 
 src=$(cd "$(dirname "$0")/.." && pwd)
 releases=/opt/mahiear/releases
@@ -15,6 +16,7 @@ cargo build --release --locked --manifest-path server/Cargo.toml
 sudo install -d -o root -g root -m 0755 "$target"
 sudo install -m 0755 server/target/release/mahiear-server "$target/mahiear-server"
 sudo cp -r web/dist "$target/web"
+sudo chmod -R u=rwX,go=rX "$target/web"
 
 switch_to() {
 	sudo ln -sfn "$1" /opt/mahiear/current.new
@@ -24,7 +26,7 @@ switch_to() {
 
 healthy() {
 	for _ in $(seq 1 30); do
-		curl -fsS -o /dev/null --unix-socket /run/mahiear/http.sock http://localhost/api/health && return 0
+		sudo curl -fsS -o /dev/null --unix-socket /run/mahiear/http.sock http://localhost/api/health && return 0
 		sleep 0.5
 	done
 	return 1

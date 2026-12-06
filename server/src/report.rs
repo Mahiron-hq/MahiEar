@@ -132,6 +132,19 @@ pub fn render_report(d: &ReportData, schedule: &Schedule) -> Vec<String> {
         "<b>Завершённые прогоны: +{}</b>",
         d.new_completions
     ));
+    for (what, factor) in [
+        ("прослушиваний", d.spike_plays),
+        ("завершённых прогонов", d.spike_completions),
+    ] {
+        if let Some(f) = factor {
+            lines.push(String::new());
+            lines.push(if f > 0 {
+                format!("<b>Внимание:</b> {what} в {f} раз больше обычного, возможна накрутка")
+            } else {
+                format!("<b>Внимание:</b> необычно много {what}, возможна накрутка")
+            });
+        }
+    }
     lines.push(String::new());
     lines.push("<b>Всего</b>".to_owned());
     lines.push(format!("Прослушиваний: {}", d.total_plays));
@@ -294,6 +307,8 @@ mod tests {
             new_completions: completions,
             total_plays: 10,
             total_completions: 3,
+            spike_plays: None,
+            spike_completions: None,
         }
     }
 
@@ -325,6 +340,22 @@ mod tests {
         assert!(msg[0].contains("Новые прослушивания: +3"));
         assert!(msg[0].contains("Завершённые прогоны: +1"));
         assert!(msg[0].contains("Завершённых прогонов: 3"));
+    }
+
+    #[test]
+    fn spike_is_flagged() {
+        let mut d = data(
+            vec![TrackDelta {
+                title: "A".into(),
+                plays: 900,
+            }],
+            0,
+            86_400,
+        );
+        d.spike_plays = Some(9);
+        let msg = render_report(&d, &moscow());
+        assert!(msg[0].contains("прослушиваний в 9 раз больше обычного"));
+        assert!(!msg[0].contains("завершённых прогонов в"));
     }
 
     #[test]

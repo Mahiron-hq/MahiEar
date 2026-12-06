@@ -12,12 +12,15 @@ describe('routes', () => {
       { name: 'prep', kind: 'selective' },
       { name: 'finish', kind: 'full' },
       { name: 'finish', kind: 'selective' },
+      { name: 'prep', kind: 'random' },
+      { name: 'finish', kind: 'random' },
       { name: 'selective' },
       { name: 'playlist' },
       { name: 'playlist', track: id },
       { name: 'settings' },
       { name: 'stats' },
       { name: 'data' },
+      { name: 'order' },
     ];
     for (const r of all) expect(parseRoute(pathFor(r))).toEqual(r);
   });

@@ -26,7 +26,9 @@
       .fallback h1 { margin: 0 0 14px; font-size: 30px; line-height: 1.15; font-weight: 650; letter-spacing: -0.02em; }
       .fallback p { margin: 0 0 12px; color: #a6a6ae; max-width: 46ch; }
       .fallback h2 { margin: 22px 0 8px; color: #ececee; font-size: 16px; font-weight: 600; }
-      .fallback ul { margin: 0 0 12px; padding-left: 20px; color: #a6a6ae; }
+      .fallback h3 { margin: 18px 0 6px; color: #ececee; font-size: 15px; font-weight: 600; }
+      .fallback ul, .fallback ol { margin: 0 0 12px; padding-left: 20px; color: #a6a6ae; }
+      .fallback li > ol { margin: 4px 0 8px; }
       .fallback li + li { margin-top: 6px; }
       .fallback b { color: #ececee; font-weight: 550; }
       .fallback-button { align-self: flex-start; margin-top: 10px; display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 12px; background: #c9a76a; color: #1a150c; font-weight: 600; text-decoration: none; }
@@ -37,7 +39,7 @@
   </head>
   <body>
     <div id="app"><div id="about" class="fallback">
-      <main class="fallback-main">
+      <main class="fallback-main"><!--about-->
         <h1>MahiEar – подготовка к музыкальной викторине</h1>
         <p>MahiEar помогает научиться узнавать на слух отрывки классической музыки. Отрывки звучат в случайном порядке, а название каждого скрыто, пока вы не попробуете узнать его сами. Сайт бесплатный, работает без регистрации и без интернета.</p>
         <h2>Что входит в набор</h2>
@@ -52,8 +54,8 @@
           <li><a href="/playlist">Плейлист</a> с открытыми названиями, поиском и повтором.</li>
           <li>Личная статистика и отрывки, которые чаще всего не удаётся узнать.</li>
         </ul>
-        <p><a href="/data">О данных</a> · <a href="https://github.com/Mahiron-hq/MahiEar" rel="noopener noreferrer">Открытый код</a></p>
-      </main>
+        <p><a href="/order">Заказать подготовку к своей викторине</a> · <a href="/data">О данных</a> · <a href="https://github.com/Mahiron-hq/MahiEar" rel="noopener noreferrer">Открытый код</a></p>
+      <!--/about--></main>
     </div></div>
     <noscript>
       <div class="fallback">

@@ -2,8 +2,8 @@ import { signal } from '@preact/signals';
 import { engine } from './audio/engine';
 import type { Catalog } from './lib/manifest';
 import { parseRoute, pathFor, titleFor, type Route } from './lib/routes';
-import { DEFAULTS, parseSettings, reconcile, type Settings } from './lib/settings';
-import { load, save } from './lib/storage';
+import { DEFAULTS, migrateSettingsV1, parseSettings, sanitize, type Settings } from './lib/settings';
+import { load, remove, save } from './lib/storage';
 
 export type Screen = Route;
 
@@ -84,35 +84,38 @@ export function savedScreen(): Screen | null {
   const l = load(SCREEN_KEY, (raw) => {
     if (!raw || typeof raw !== 'object') return null;
     const r = raw as Record<string, unknown>;
-    if ((r.name === 'prep' || r.name === 'finish') && (r.kind === 'full' || r.kind === 'selective'))
+    if ((r.name === 'prep' || r.name === 'finish') && (r.kind === 'full' || r.kind === 'selective' || r.kind === 'random'))
       return { name: r.name, kind: r.kind } as Screen;
     return null;
   });
   return l.status === 'ok' ? l.value : null;
 }
 
-const SETTINGS_KEY = 'mahiear.settings.v1';
+const SETTINGS_KEY = 'mahiear.settings.v2';
+const SETTINGS_V1_KEY = 'mahiear.settings.v1';
 
 export function initSettings(): 'ok' | 'reset' {
   const l = load(SETTINGS_KEY, parseSettings);
-  settings.value = l.status === 'ok' ? l.value : DEFAULTS;
+  let status: 'ok' | 'reset' = l.status === 'corrupt' ? 'reset' : 'ok';
+  if (l.status === 'ok') settings.value = l.value;
+  else if (l.status === 'missing') {
+    const old = load(SETTINGS_V1_KEY, migrateSettingsV1);
+    settings.value = old.status === 'ok' ? old.value : DEFAULTS;
+    if (old.status === 'corrupt') status = 'reset';
+    if (old.status === 'ok') save(SETTINGS_KEY, old.value);
+    if (old.status !== 'missing') remove(SETTINGS_V1_KEY);
+  } else settings.value = DEFAULTS;
   engine.setNormalize(settings.value.normalize);
   engine.setVolume(settings.value.volume);
-  return l.status === 'corrupt' ? 'reset' : 'ok';
-}
-
-export function maxDuration(): number {
-  return cat.value?.maxDuration ?? 0;
+  return status;
 }
 
 export function updateSettings(patch: Partial<Settings>): void {
-  const merged = { ...settings.value, ...patch };
-  const { settings: next, raisedTo } = reconcile(merged, maxDuration());
+  const next = sanitize({ ...settings.value, ...patch });
   settings.value = next;
   save(SETTINGS_KEY, next);
   engine.setNormalize(next.normalize);
   engine.setVolume(next.volume);
-  if (raisedTo !== null) toast(`Время автоперехода поднято до ${raisedTo} с`);
 }
 
 export function resetSettings(): void {

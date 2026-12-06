@@ -1,5 +1,6 @@
 import { engine } from './audio/engine';
 import { parseRoute, type Route } from './lib/routes';
+import { FULL_LABEL, RANDOM_LABEL } from './lib/runs';
 import { select } from './playlist';
 import { leave, resumeRun, run, startRun, unfinished } from './prep';
 import { cat, followHistory, navigate, savedScreen, screen } from './state';
@@ -13,8 +14,9 @@ export function openRoute(r: Route, replace = false): void {
         return;
       }
       if (resumeRun(r.kind, false, replace)) return;
-      if (r.kind === 'full' && c && c.manifest.tracks.length > 0) {
-        startRun('full', c.manifest.tracks.map((t) => t.id), 'Полный прогон', false, replace);
+      if (r.kind !== 'selective' && c && c.manifest.tracks.length > 0) {
+        const label = r.kind === 'full' ? FULL_LABEL : RANDOM_LABEL;
+        startRun(r.kind, c.manifest.tracks.map((t) => t.id), label, false, replace);
         return;
       }
       navigate(r.kind === 'selective' ? { name: 'selective' } : { name: 'home' }, true);

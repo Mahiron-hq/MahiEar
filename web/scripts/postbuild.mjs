@@ -99,6 +99,7 @@ const precache = files.filter(
   (f) =>
     f !== '/sw.js' &&
     !f.startsWith('/errors/') &&
+    !f.startsWith('/.well-known/') &&
     !f.startsWith('/og-image.') &&
     !/^\/(robots\.txt|sitemap\.xml|llms\.txt|[0-9a-f]{32}\.txt)$/.test(f) &&
     !f.endsWith('.br') &&

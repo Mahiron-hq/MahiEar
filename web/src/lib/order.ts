@@ -30,6 +30,14 @@ export function freshOrder(cat: Catalog, ids: readonly string[], previous: reado
   return next;
 }
 
+export function freshShuffle(ids: readonly string[], previous: readonly string[] | null): string[] {
+  let order = shuffle(ids);
+  if (!previous || ids.length < 2) return order;
+  const prev = previous.join(',');
+  for (let i = 0; i < 64 && order.join(',') === prev; i++) order = shuffle(ids);
+  return order;
+}
+
 export function blockSignature(cat: Catalog, ids: readonly string[]): string {
   const groups = new Map<number, string[]>();
   for (const id of ids) {

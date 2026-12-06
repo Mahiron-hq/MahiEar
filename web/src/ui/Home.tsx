@@ -9,10 +9,12 @@ import {
   ListMusic,
   RotateCcw,
   Settings,
+  Shuffle,
+  Sparkles,
 } from 'lucide-preact';
 import { excerpts, times } from '../lib/format';
 import { offline } from '../lib/offline';
-import type { RunKind } from '../lib/runs';
+import { FULL_LABEL, RANDOM_LABEL, type RunKind } from '../lib/runs';
 import { stats } from '../lib/stats';
 import { resumeRun, startRun, unfinished } from '../prep';
 import { cat, catalogState } from '../state';
@@ -24,7 +26,22 @@ import { confirmAsk } from './confirm';
 export function startFull(): void {
   const c = cat.value;
   if (!c) return;
-  startRun('full', c.manifest.tracks.map((t) => t.id), 'Полный прогон');
+  startRun('full', c.manifest.tracks.map((t) => t.id), FULL_LABEL);
+}
+
+export async function startRandom(): Promise<void> {
+  const c = cat.value;
+  if (!c) return;
+  const existing = unfinished('random');
+  if (existing) {
+    const ok = await confirmAsk(
+      'Начать заново вперемешку?',
+      `Незавершённый прогон вперемешку (${existing.pos + 1} из ${existing.order.length}) будет сброшен. Полный прогон это не затронет.`,
+      'Начать заново',
+    );
+    if (!ok) return;
+  }
+  startRun('random', c.manifest.tracks.map((t) => t.id), RANDOM_LABEL);
 }
 
 export async function startSelective(ids: string[], label: string): Promise<void> {
@@ -67,6 +84,7 @@ export function Home() {
   const state = catalogState.value;
   const full = c ? unfinished('full') : null;
   const sel = c ? unfinished('selective') : null;
+  const rnd = c ? unfinished('random') : null;
   const done = stats.value.completedRuns;
 
   const restart = async (kind: RunKind) => {
@@ -144,6 +162,39 @@ export function Home() {
             <ChevronRight {...ICON} />
           </button>
         )}
+        {rnd ? (
+          <button type="button" class="menu-item" onClick={() => resumeRun('random', true)}>
+            <Shuffle {...ICON} />
+            <span class="menu-text">
+              <span class="menu-label">
+                Продолжить вперемешку{' '}
+                <span class="nowrap">
+                  · {rnd.pos + 1} из {rnd.order.length}
+                </span>
+              </span>
+              <span class="menu-hint">Все отрывки, произведения не группируются</span>
+            </span>
+            <ChevronRight {...ICON} />
+          </button>
+        ) : (
+          <button type="button" class={`menu-item${c ? '' : ' is-disabled'}`} aria-disabled={!c || undefined} onClick={() => void startRandom()}>
+            <Shuffle {...ICON} />
+            <span class="menu-text">
+              <span class="menu-label">{RANDOM_LABEL}</span>
+              <span class="menu-hint">Все отрывки, произведения не группируются</span>
+            </span>
+            <ChevronRight {...ICON} />
+          </button>
+        )}
+        {rnd && (
+          <button type="button" class="menu-item is-sub" onClick={() => void startRandom()}>
+            <RotateCcw {...ICON} size={18} />
+            <span class="menu-text">
+              <span class="menu-label">Начать вперемешку заново</span>
+            </span>
+            <ChevronRight {...ICON} />
+          </button>
+        )}
         <Link to={{ name: 'playlist' }} class="menu-item" disabled={!c}>
           <ListMusic {...ICON} />
           <span class="menu-text">
@@ -166,6 +217,14 @@ export function Home() {
           <Settings {...ICON} />
           <span class="menu-text">
             <span class="menu-label">Настройки</span>
+          </span>
+          <ChevronRight {...ICON} />
+        </Link>
+        <Link to={{ name: 'order' }} class="menu-item">
+          <Sparkles {...ICON} />
+          <span class="menu-text">
+            <span class="menu-label">Заказать подготовку к своей викторине</span>
+            <span class="menu-hint">Такой же тренажёр под ваш список произведений</span>
           </span>
           <ChevronRight {...ICON} />
         </Link>

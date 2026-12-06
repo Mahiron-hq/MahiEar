@@ -1,9 +1,12 @@
 import type { Catalog } from './manifest';
-import { blockSignature, freshOrder } from './order';
+import { blockSignature, freshOrder, freshShuffle } from './order';
 import { uuid } from './random';
 import { load, remove, save } from './storage';
 
-export type RunKind = 'full' | 'selective';
+export type RunKind = 'full' | 'selective' | 'random';
+export const RUN_KINDS: readonly RunKind[] = ['full', 'selective', 'random'];
+export const FULL_LABEL = 'Полный прогон';
+export const RANDOM_LABEL = 'Вперемешку';
 export type Answer = 'knew' | 'didnt';
 
 export interface Run {
@@ -22,13 +25,21 @@ export interface Run {
   counted: boolean;
 }
 
-const KEYS: Record<RunKind, string> = { full: 'mahiear.run.full.v1', selective: 'mahiear.run.selective.v1' };
-const LAST_ORDER: Record<RunKind, string> = { full: 'mahiear.lastOrder.full.v1', selective: 'mahiear.lastOrder.selective.v1' };
+const KEYS: Record<RunKind, string> = {
+  full: 'mahiear.run.full.v1',
+  selective: 'mahiear.run.selective.v1',
+  random: 'mahiear.run.random.v1',
+};
+const LAST_ORDER: Record<RunKind, string> = {
+  full: 'mahiear.lastOrder.full.v1',
+  selective: 'mahiear.lastOrder.selective.v1',
+  random: 'mahiear.lastOrder.random.v1',
+};
 
 export function parseRun(raw: unknown): Run | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
-  if (r.v !== 1 || (r.kind !== 'full' && r.kind !== 'selective')) return null;
+  if (r.v !== 1 || !RUN_KINDS.includes(r.kind as RunKind)) return null;
   if (typeof r.id !== 'string' || typeof r.set !== 'string' || typeof r.sig !== 'string') return null;
   if (typeof r.label !== 'string') return null;
   const order = r.order;
@@ -50,7 +61,7 @@ export function parseRun(raw: unknown): Run | null {
   return {
     v: 1,
     id: r.id,
-    kind: r.kind,
+    kind: r.kind as RunKind,
     label: r.label,
     set: r.set,
     sig: r.sig,
@@ -82,7 +93,7 @@ function lastOrder(kind: RunKind): string[] | null {
 }
 
 export function createRun(cat: Catalog, kind: RunKind, ids: readonly string[], label: string): Run {
-  const order = freshOrder(cat, ids, lastOrder(kind));
+  const order = kind === 'random' ? freshShuffle(ids, lastOrder(kind)) : freshOrder(cat, ids, lastOrder(kind));
   save(LAST_ORDER[kind], order);
   return {
     v: 1,
@@ -104,8 +115,12 @@ export function createRun(cat: Catalog, kind: RunKind, ids: readonly string[], l
 export function stillValid(run: Run, cat: Catalog): boolean {
   if (run.set === cat.manifest.version) return true;
   if (!run.order.every((id) => cat.byId.has(id))) return false;
-  if (run.kind === 'full' && run.order.length !== cat.manifest.tracks.length) return false;
+  if (run.kind !== 'selective' && run.order.length !== cat.manifest.tracks.length) return false;
   return blockSignature(cat, run.order) === run.sig;
+}
+
+export function coversAll(run: Run, cat: Catalog): boolean {
+  return run.order.length === cat.manifest.tracks.length && run.order.every((id) => cat.byId.has(id));
 }
 
 export function rebase(run: Run, cat: Catalog): Run {

@@ -11,18 +11,20 @@ export interface TrackStat {
 export interface Stats {
   v: 1;
   completedRuns: number;
+  listens: number;
   tracks: Record<string, TrackStat>;
 }
 
 const KEY = 'mahiear.stats.v1';
 
-const empty = (): Stats => ({ v: 1, completedRuns: 0, tracks: {} });
+const empty = (): Stats => ({ v: 1, completedRuns: 0, listens: 0, tracks: {} });
 
 export function parseStats(raw: unknown): Stats | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const count = (v: unknown) => typeof v === 'number' && Number.isInteger(v) && v >= 0;
   if (r.v !== 1 || !count(r.completedRuns) || !r.tracks || typeof r.tracks !== 'object') return null;
+  if (r.listens !== undefined && !count(r.listens)) return null;
   const tracks: Record<string, TrackStat> = {};
   for (const [id, t] of Object.entries(r.tracks as Record<string, unknown>)) {
     if (!t || typeof t !== 'object') return null;
@@ -30,7 +32,7 @@ export function parseStats(raw: unknown): Stats | null {
     if (!count(s.knew) || !count(s.didnt) || (s.last !== null && s.last !== 'knew' && s.last !== 'didnt')) return null;
     tracks[id] = { knew: s.knew as number, didnt: s.didnt as number, last: s.last as Answer | null };
   }
-  return { v: 1, completedRuns: r.completedRuns as number, tracks };
+  return { v: 1, completedRuns: r.completedRuns as number, listens: (r.listens as number | undefined) ?? 0, tracks };
 }
 
 export const stats = signal<Stats>(empty());
@@ -64,6 +66,10 @@ export function recordAnswer(id: string, prev: Answer | undefined, next: Answer)
 
 export function recordCompletedRun(): void {
   commit({ ...stats.value, completedRuns: stats.value.completedRuns + 1 });
+}
+
+export function recordListen(): void {
+  commit({ ...stats.value, listens: stats.value.listens + 1 });
 }
 
 export function resetStats(): void {

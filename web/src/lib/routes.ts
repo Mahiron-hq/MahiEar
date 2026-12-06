@@ -1,4 +1,4 @@
-export type RunKindRoute = 'full' | 'selective';
+export type RunKindRoute = 'full' | 'selective' | 'random';
 
 export type Route =
   | { name: 'home' }
@@ -9,6 +9,7 @@ export type Route =
   | { name: 'settings' }
   | { name: 'stats' }
   | { name: 'data' }
+  | { name: 'order' }
   | { name: 'notfound' };
 
 const TRACK = /^[0-9a-f]{24}$/;
@@ -32,6 +33,10 @@ export function parseRoute(path: string): Route {
       return { name: 'finish', kind: 'full' };
     case '/prep/selective/result':
       return { name: 'finish', kind: 'selective' };
+    case '/prep/random':
+      return { name: 'prep', kind: 'random' };
+    case '/prep/random/result':
+      return { name: 'finish', kind: 'random' };
     case '/select':
       return { name: 'selective' };
     case '/playlist':
@@ -42,6 +47,8 @@ export function parseRoute(path: string): Route {
       return { name: 'stats' };
     case '/data':
       return { name: 'data' };
+    case '/order':
+      return { name: 'order' };
   }
   const m = /^\/playlist\/([^/]+)$/.exec(p);
   if (m && TRACK.test(m[1]!)) return { name: 'playlist', track: m[1]! };
@@ -53,9 +60,9 @@ export function pathFor(r: Route): string {
     case 'home':
       return '/';
     case 'prep':
-      return r.kind === 'full' ? '/prep' : '/prep/selective';
+      return r.kind === 'full' ? '/prep' : `/prep/${r.kind}`;
     case 'finish':
-      return r.kind === 'full' ? '/prep/result' : '/prep/selective/result';
+      return r.kind === 'full' ? '/prep/result' : `/prep/${r.kind}/result`;
     case 'selective':
       return '/select';
     case 'playlist':
@@ -66,6 +73,8 @@ export function pathFor(r: Route): string {
       return '/stats';
     case 'data':
       return '/data';
+    case 'order':
+      return '/order';
     case 'notfound':
       return location.pathname;
   }
@@ -80,6 +89,7 @@ const TITLES: Record<Route['name'], string> = {
   settings: 'Настройки · MahiEar',
   stats: 'Статистика · MahiEar',
   data: 'О данных · MahiEar',
+  order: 'Заказать подготовку · MahiEar',
   notfound: 'Страница не найдена · MahiEar',
 };
 

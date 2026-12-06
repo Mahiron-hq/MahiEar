@@ -4,14 +4,17 @@ import { engine, type MediaMeta } from './audio/engine';
 import { enqueue } from './lib/events';
 import { audioUrl, type Catalog, type Track } from './lib/manifest';
 import { warm } from './lib/offline';
-import { createRun, dropRun, loadRun, saveRun, type Answer, type Run, type RunKind } from './lib/runs';
-import { recordAnswer, recordCompletedRun } from './lib/stats';
+import { coversAll, createRun, dropRun, loadRun, saveRun, type Answer, type Run, type RunKind } from './lib/runs';
+import { recordAnswer, recordCompletedRun, recordListen } from './lib/stats';
 import { cat, navigate, settings } from './state';
 
 const PLAY_COUNT_AFTER = 5;
+const START_DELAY_MS = 350;
 
 export const run = signal<Run | null>(null);
 export const elapsed = signal(0);
+// seconds left before auto-advance, null when it does not apply
+export const advanceLeft = signal<number | null>(null);
 
 export const position = computed(() => run.value?.pos ?? 0);
 export const revealed = computed(() => {
@@ -26,6 +29,8 @@ export const currentTrack = computed<Track | null>(() => {
 
 const clock = new PlayClock();
 let playCounted = false;
+// listened time at which the title was shown; null cancels auto-advance for this excerpt
+let revealedAt: number | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let uiTimer: ReturnType<typeof setInterval> | undefined;
 
@@ -66,12 +71,15 @@ export function resumeRun(kind: RunKind, autoplay: boolean, replace = false): bo
   return true;
 }
 
-function shouldLoop(r: Run, track: Track): boolean {
+function shouldLoop(r: Run): boolean {
   if (r.revealed[r.pos] !== true) return true;
+  return settings.value.autoAdvance !== 'end';
+}
+
+function advanceTarget(): number | null {
   const s = settings.value;
-  if (s.autoAdvance === 'end') return false;
-  if (s.autoAdvance === 'after') return track.duration >= s.advanceAfter;
-  return true;
+  if (s.autoAdvance !== 'after' || revealedAt === null || !revealed.value) return null;
+  return revealedAt + s.advanceAfter;
 }
 
 function meta(r: Run, track: Track): MediaMeta {
@@ -86,7 +94,7 @@ function setTitle(r: Run): void {
   document.title = `Подготовка · ${r.pos + 1} из ${r.order.length} · MahiEar`;
 }
 
-function enter(i: number, autoplay: boolean): void {
+function enter(i: number, autoplay: boolean, cancelAdvance = false): void {
   const r0 = run.value;
   const c = cat.value;
   if (!r0 || !c) return;
@@ -96,9 +104,11 @@ function enter(i: number, autoplay: boolean): void {
   clearTimeout(timer);
   clock.reset();
   playCounted = false;
+  revealedAt = r.revealed[i] === true && !cancelAdvance ? 0 : null;
   batch(() => {
     persist(r);
     elapsed.value = 0;
+    advanceLeft.value = null;
   });
   setTitle(r);
   engine.load({
@@ -107,8 +117,9 @@ function enter(i: number, autoplay: boolean): void {
     gainDb: track.gain,
     owner: 'prep',
     autoplay,
-    loop: shouldLoop(r, track),
+    loop: shouldLoop(r),
     meta: meta(r, track),
+    startDelayMs: START_DELAY_MS,
     hooks: {
       onTick: tick,
       onEnded: ended,
@@ -144,9 +155,12 @@ function tick(): void {
   if (!playCounted && clock.elapsed >= PLAY_COUNT_AFTER) {
     playCounted = true;
     enqueue({ type: 'play', track: track.id });
+    recordListen();
   }
   if (r.revealed[r.pos] !== true && clock.elapsed >= s.revealDelay) reveal();
-  if (s.autoAdvance === 'after' && revealed.value && engine.playing && clock.elapsed >= s.advanceAfter) {
+  const target = advanceTarget();
+  advanceLeft.value = target === null ? null : Math.max(0, target - clock.elapsed);
+  if (target !== null && engine.playing && clock.elapsed >= target) {
     next();
     return;
   }
@@ -157,7 +171,7 @@ function schedule(): void {
   clearTimeout(timer);
   if (!engine.playing) return;
   const s = settings.value;
-  const targets = [revealed.value ? Infinity : s.revealDelay, s.autoAdvance === 'after' ? s.advanceAfter : Infinity, PLAY_COUNT_AFTER];
+  const targets = [revealed.value ? Infinity : s.revealDelay, advanceTarget() ?? Infinity, PLAY_COUNT_AFTER];
   const left = Math.min(...targets.map((t) => t - clock.elapsed).filter((d) => d > 0));
   if (Number.isFinite(left)) timer = setTimeout(tick, left * 1000 + 40);
 }
@@ -166,8 +180,7 @@ function ended(): void {
   const r = run.value;
   if (!r) return;
   tick();
-  const s = settings.value;
-  if (revealed.value && (s.autoAdvance === 'end' || s.autoAdvance === 'after')) {
+  if (revealed.value && settings.value.autoAdvance === 'end') {
     next();
     return;
   }
@@ -182,10 +195,11 @@ export function reveal(): void {
   const revealedList = r.revealed.slice();
   revealedList[r.pos] = true;
   const nr = { ...r, revealed: revealedList };
+  revealedAt = clock.elapsed;
   persist(nr);
   engine.setMeta(meta(nr, track));
-  engine.setLoop(shouldLoop(nr, track));
-  schedule();
+  engine.setLoop(shouldLoop(nr));
+  tick();
 }
 
 export function next(): void {
@@ -201,7 +215,7 @@ export function back(): void {
   const revealedList = r.revealed.slice();
   revealedList[r.pos - 1] = true;
   run.value = { ...r, revealed: revealedList };
-  enter(r.pos - 1, true);
+  enter(r.pos - 1, true, true);
 }
 
 export function answer(a: Answer): void {
@@ -237,7 +251,8 @@ function finish(): void {
   clearTimeout(timer);
   clearInterval(uiTimer);
   let done = { ...r, finished: true };
-  if (r.kind === 'full' && r.order.length === (cat.value?.manifest.tracks.length ?? -1) && !r.counted) {
+  const c = cat.value;
+  if (c && coversAll(r, c) && !r.counted) {
     done = { ...done, counted: true };
     recordCompletedRun();
     enqueue({ type: 'complete' });
@@ -245,6 +260,15 @@ function finish(): void {
   persist(done);
   engine.stop('prep');
   navigate({ name: 'finish', kind: r.kind }, true);
+}
+
+export function atLastRevealed(): boolean {
+  const r = run.value;
+  return !!r && !r.finished && r.pos === r.order.length - 1 && r.revealed[r.pos] === true;
+}
+
+export function finishNow(): void {
+  if (atLastRevealed()) finish();
 }
 
 export function leave(goHome = true): void {
@@ -264,7 +288,7 @@ export function onSettingsChanged(): void {
   const r = run.value;
   const track = currentTrack.value;
   if (!r || !track || engine.owner.value !== 'prep') return;
-  engine.setLoop(shouldLoop(r, track));
+  engine.setLoop(shouldLoop(r));
   tick();
 }
 

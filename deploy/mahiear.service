@@ -27,6 +27,7 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
+LogNamespace=mahiear
 ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes

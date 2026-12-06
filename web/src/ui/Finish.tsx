@@ -1,5 +1,4 @@
 import { fullTitle } from '../lib/manifest';
-import { times } from '../lib/format';
 import { summarize, type RunKind } from '../lib/runs';
 import { stats } from '../lib/stats';
 import { closeFinished, run, unfinished } from '../prep';
@@ -7,7 +6,7 @@ import { cat, navigate } from '../state';
 import { Button } from './common';
 import { confirmAsk } from './confirm';
 import { Footer } from './Footer';
-import { startFull, startSelective } from './Home';
+import { startFull, startRandom, startSelective } from './Home';
 
 export function Finish({ kind }: { kind: RunKind }) {
   const r = run.value;
@@ -52,9 +51,14 @@ export function Finish({ kind }: { kind: RunKind }) {
         </div>
       </dl>
 
-      <p class="finish-runs">
-        Полный прогон пройден {times(stats.value.completedRuns)}
+      <p class={`finish-runs ${r.counted ? 'is-counted' : ''}`}>
+        {r.counted
+          ? `Прогон засчитан. Полных прогонов всего: ${stats.value.completedRuns}`
+          : `Прогон не засчитан как полный: прозвучали не все отрывки. Полных прогонов всего: ${stats.value.completedRuns}`}
       </p>
+      {s.unanswered.length > 0 && r.counted && (
+        <p class="finish-note muted small">Ответы «Знал» и «Не знал» не обязательны: они нужны только для статистики ошибок.</p>
+      )}
 
       {s.didnt.length > 0 && (
         <section class="finish-list">
@@ -108,7 +112,8 @@ export function Finish({ kind }: { kind: RunKind }) {
             )
               return;
             closeFinished(kind);
-            startFull();
+            if (kind === 'random') void startRandom();
+            else startFull();
           }}
         >
           Начать заново

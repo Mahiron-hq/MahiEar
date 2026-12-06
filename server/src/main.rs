@@ -87,6 +87,23 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    {
+        let limits = Arc::clone(&limits);
+        let cancel = cancel.clone();
+        tasks.spawn(async move {
+            loop {
+                tokio::select! {
+                    () = cancel.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_secs(60)) => {
+                        let dropped = limits.take_dropped_logs();
+                        if dropped > 0 {
+                            tracing::warn!(dropped, "client error reports over the global limit discarded");
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     let app = http::router(AppState {
         db,

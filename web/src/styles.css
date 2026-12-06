@@ -772,6 +772,35 @@ a.is-disabled {
   padding: 0 10px;
 }
 
+.nav-forward.is-counting {
+  position: relative;
+  overflow: hidden;
+}
+
+.advance-fill {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 200ms linear;
+  pointer-events: none;
+}
+
+.nav-forward-text {
+  white-space: nowrap;
+}
+
+.advance-left {
+  color: var(--text-3);
+}
+
+@media (max-width: 360px) {
+  .advance-left {
+    display: none;
+  }
+}
+
 
 .seek {
   user-select: none;
@@ -891,6 +920,49 @@ a.is-disabled {
 .finish-runs {
   color: var(--text-2);
   font-size: 15px;
+  margin-bottom: 8px;
+}
+
+.finish-runs.is-counted {
+  color: var(--text);
+}
+
+.file-btn {
+  cursor: pointer;
+}
+
+.file-btn:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.work-misses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.work-miss {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.work-miss-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.work-miss .btn {
+  flex: none;
+}
+
+.finish-note {
   margin-bottom: 8px;
 }
 
@@ -1782,6 +1854,95 @@ kbd {
   margin-top: 6px;
 }
 
+.price-card {
+  margin: 20px 0 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+}
+
+.price-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.price-value {
+  color: var(--accent);
+  font-size: clamp(28px, 8vw, 36px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.price-note {
+  color: var(--text-2);
+}
+
+.price-extra {
+  margin: 8px 0 0;
+  color: var(--text-3);
+  font-size: 14px;
+}
+
+.prose ul.contact-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 20px;
+}
+
+.contact-list li + li {
+  margin-top: 8px;
+}
+
+.contact {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 60px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--text);
+  text-decoration: none;
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.contact:hover {
+  background: var(--surface-3);
+  border-color: var(--line-strong);
+}
+
+.contact svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.contact-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.contact-label {
+  font-weight: 550;
+}
+
+.contact-hint {
+  color: var(--text-3);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.order-rights {
+  margin-top: 24px;
+}
+
 .error-body {
   flex: 1;
   display: flex;
@@ -1847,6 +2008,10 @@ kbd {
   .home .menu {
     margin-top: 72px;
     align-self: start;
+  }
+
+  .home .site-footer {
+    grid-column: 1 / -1;
   }
 
   .screen.prep {

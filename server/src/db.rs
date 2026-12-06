@@ -53,6 +53,35 @@ pub struct ReportData {
     pub new_completions: i64,
     pub total_plays: i64,
     pub total_completions: i64,
+    pub spike_plays: Option<i64>,
+    pub spike_completions: Option<i64>,
+}
+
+const SPIKE_HISTORY: i64 = 7;
+const SPIKE_MIN_HISTORY: usize = 3;
+const SPIKE_FACTOR: i64 = 5;
+const SPIKE_MIN_PLAYS: i64 = 50;
+const SPIKE_MIN_COMPLETIONS: i64 = 5;
+
+fn spike(history: &[(i64, i64)], span: i64, value: i64, floor: i64) -> Option<i64> {
+    if history.len() < SPIKE_MIN_HISTORY || span <= 0 || value < floor {
+        return None;
+    }
+    let past_span: i64 = history.iter().map(|(s, _)| s).sum();
+    let past: i64 = history.iter().map(|(_, v)| v).sum();
+    if past_span <= 0 {
+        return None;
+    }
+    // compare per-second rates without floats: value/span vs past/past_span
+    let lhs = i128::from(value) * i128::from(past_span);
+    let rhs = i128::from(past) * i128::from(span);
+    if lhs <= rhs * i128::from(SPIKE_FACTOR) {
+        return None;
+    }
+    if rhs == 0 {
+        return Some(0);
+    }
+    i64::try_from(lhs / rhs).ok()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +118,12 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS seen_events(id TEXT PRIMARY KEY, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS seen_events_at ON seen_events(at);
 CREATE TABLE IF NOT EXISTS report_snapshot(track_id TEXT PRIMARY KEY, count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS report_history(
+    at INTEGER NOT NULL,
+    span INTEGER NOT NULL,
+    plays INTEGER NOT NULL,
+    completions INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outbox(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
@@ -296,7 +331,7 @@ pub fn close_report_period(
             rows.push(row?);
         }
     }
-    let changes = rows
+    let changes: Vec<TrackDelta> = rows
         .into_iter()
         .filter_map(|(id, title, count)| {
             let plays = count - snap.get(&id).copied().unwrap_or(0);
@@ -306,14 +341,42 @@ pub fn close_report_period(
 
     let total_completions = meta_i64(&tx, "completions")?;
     let new_completions = (total_completions - meta_i64(&tx, "completions_snapshot")?).max(0);
+    let new_plays: i64 = changes.iter().map(|c| c.plays).sum();
+    let span = now - period_start;
+    let history: Vec<(i64, i64, i64)> = {
+        let mut st = tx.prepare(
+            "SELECT span, plays, completions FROM report_history ORDER BY at DESC LIMIT ?1",
+        )?;
+        st.query_map([SPIKE_HISTORY], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<_, _>>()?
+    };
+    let plays_history: Vec<(i64, i64)> = history.iter().map(|(s, p, _)| (*s, *p)).collect();
+    let completions_history: Vec<(i64, i64)> = history.iter().map(|(s, _, c)| (*s, *c)).collect();
     let data = ReportData {
         period_start,
         period_end: now,
+        spike_plays: spike(&plays_history, span, new_plays, SPIKE_MIN_PLAYS),
+        spike_completions: spike(
+            &completions_history,
+            span,
+            new_completions,
+            SPIKE_MIN_COMPLETIONS,
+        ),
         changes,
         new_completions,
         total_plays,
         total_completions,
     };
+    if span > 0 {
+        tx.execute(
+            "INSERT INTO report_history(at, span, plays, completions) VALUES(?1, ?2, ?3, ?4)",
+            params![now, span, new_plays, new_completions],
+        )?;
+        tx.execute(
+            "DELETE FROM report_history WHERE at < ?1",
+            [now - 60 * 86_400],
+        )?;
+    }
 
     for text in render(&data) {
         enqueue(&tx, &text, now)?;
@@ -511,5 +574,16 @@ mod tests {
             outbox_done(c, again.id).expect("done");
             assert_eq!(outbox_next(c).expect("next").expect("item").text, "two");
         });
+    }
+
+    #[test]
+    fn spike_needs_history_and_volume() {
+        let day = 86_400;
+        let quiet = vec![(day, 20), (day, 30), (day, 25)];
+        assert_eq!(spike(&quiet[..2], day, 500, 50), None);
+        assert_eq!(spike(&quiet, day, 100, 50), None);
+        assert_eq!(spike(&quiet, day, 40, 50), None);
+        assert_eq!(spike(&quiet, day, 500, 50), Some(20));
+        assert_eq!(spike(&[(day, 0), (day, 0), (day, 0)], day, 60, 50), Some(0));
     }
 }

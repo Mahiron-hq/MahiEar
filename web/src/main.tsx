@@ -8,7 +8,7 @@ import { initQueue, setQueueActive } from './lib/events';
 import { installGlobalHandlers, reportError } from './lib/log';
 import type { Manifest } from './lib/manifest';
 import { syncOffline } from './lib/offline';
-import { dropRun, loadRun, rebase, saveRun, stillValid, type RunKind } from './lib/runs';
+import { dropRun, loadRun, rebase, RUN_KINDS, saveRun, stillValid } from './lib/runs';
 import { setWritable, storageProblem } from './lib/storage';
 import { initStats, pruneStats } from './lib/stats';
 import { initTabs, passive } from './lib/tabs';
@@ -33,7 +33,7 @@ initPlaylist();
 function checkRuns(next: Manifest): void {
   const c = cat.value;
   if (!c) return;
-  for (const kind of ['full', 'selective'] as RunKind[]) {
+  for (const kind of RUN_KINDS) {
     const l = loadRun(kind);
     if (l.status === 'corrupt') {
       dropRun(kind);

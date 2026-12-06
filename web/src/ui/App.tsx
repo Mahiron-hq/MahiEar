@@ -3,10 +3,11 @@ import { passive, takeOver } from '../lib/tabs';
 import { dismissNotice, navigate, notices, screen, toasts } from '../state';
 import { leave } from '../prep';
 import { Boundary, Button, Dialog } from './common';
-import { ConfirmHost } from './confirm';
+import { ConfirmHost, dismissConfirm } from './confirm';
 import { DataNotice } from './DataNotice';
 import { DataPage } from './DataPage';
 import { NotFound } from './NotFound';
+import { OrderPage } from './OrderPage';
 import { Finish } from './Finish';
 import { Home } from './Home';
 import { KeysHelp, onKeyDown } from './Keys';
@@ -33,6 +34,8 @@ function Current() {
       return <Stats />;
     case 'data':
       return <DataPage />;
+    case 'order':
+      return <OrderPage />;
     case 'notfound':
       return <NotFound />;
     default:
@@ -46,6 +49,9 @@ function goHome(): void {
 }
 
 export function App() {
+  const screenName = screen.value.name;
+  useEffect(() => dismissConfirm(), [screenName]);
+
   useEffect(() => {
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);

@@ -1,33 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { advanceBounds, DEFAULTS, parseSettings, reconcile } from '../lib/settings';
+import { DEFAULTS, migrateSettingsV1, parseSettings, sanitize } from '../lib/settings';
 
 describe('settings', () => {
-  it('computes N bounds from delay and longest excerpt', () => {
-    expect(advanceBounds(8, 58.86)).toEqual({ min: 12, max: 58, available: true });
-    expect(advanceBounds(15, 58.86)).toEqual({ min: 18, max: 58, available: true });
-    expect(advanceBounds(15, 16).available).toBe(false);
-  });
-
-  it('raises N when the delay grows', () => {
-    const r = reconcile({ ...DEFAULTS, autoAdvance: 'after', advanceAfter: 12, revealDelay: 14 }, 58);
-    expect(r.settings.advanceAfter).toBe(17);
-    expect(r.raisedTo).toBe(17);
-  });
-
-  it('switches off the N mode when it cannot work', () => {
-    const r = reconcile({ ...DEFAULTS, autoAdvance: 'after', advanceAfter: 12 }, 10);
-    expect(r.settings.autoAdvance).toBe('off');
-  });
-
-  it('caps N at the longest excerpt', () => {
-    expect(reconcile({ ...DEFAULTS, advanceAfter: 90 }, 40).settings.advanceAfter).toBe(40);
-  });
-
   it('rejects invalid stored values', () => {
     expect(parseSettings(DEFAULTS)).toEqual(DEFAULTS);
     expect(parseSettings({ ...DEFAULTS, revealDelay: 16 })).toBeNull();
     expect(parseSettings({ ...DEFAULTS, revealDelay: 2.5 })).toBeNull();
+    expect(parseSettings({ ...DEFAULTS, advanceAfter: 2 })).toBeNull();
+    expect(parseSettings({ ...DEFAULTS, advanceAfter: 31 })).toBeNull();
     expect(parseSettings({ ...DEFAULTS, autoAdvance: 'sometimes' })).toBeNull();
     expect(parseSettings('garbage')).toBeNull();
+  });
+
+  it('moves the old N from excerpt start to the reveal', () => {
+    const old = { ...DEFAULTS, autoAdvance: 'after', revealDelay: 8, advanceAfter: 20 };
+    expect(migrateSettingsV1(old)).toEqual({ ...DEFAULTS, autoAdvance: 'after', revealDelay: 8, advanceAfter: 12 });
+    expect(migrateSettingsV1({ ...old, advanceAfter: 12 })?.advanceAfter).toBe(4);
+    expect(migrateSettingsV1({ ...old, advanceAfter: 300 })?.advanceAfter).toBe(30);
+    expect(migrateSettingsV1({ ...old, advanceAfter: 'x' })).toBeNull();
+  });
+
+  it('clamps updates into range', () => {
+    expect(sanitize({ ...DEFAULTS, advanceAfter: 99, revealDelay: -3 })).toEqual({ ...DEFAULTS, advanceAfter: 30, revealDelay: 0 });
   });
 });

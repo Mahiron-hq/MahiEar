@@ -38,6 +38,9 @@ export function Footer() {
   return (
     <footer class="site-footer">
       <span>Copyright 2026 Lev Burmistrov (Mahiron-hq)</span>
+      <Link to={{ name: 'order' }} class="footer-link">
+        Заказать подготовку
+      </Link>
       <Link to={{ name: 'data' }} class="footer-link">
         О данных
       </Link>

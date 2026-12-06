@@ -1,16 +1,18 @@
+import { engine } from '../audio/engine';
 import { offline } from '../lib/offline';
-import { advanceBounds, DELAY_MAX, DELAY_MIN, type AutoAdvance } from '../lib/settings';
+import { collect, parseImport, replaceAll } from '../lib/transfer';
+import { ADVANCE_MAX, ADVANCE_MIN, DELAY_MAX, DELAY_MIN, type AutoAdvance } from '../lib/settings';
 import { resetStats } from '../lib/stats';
 import { onSettingsChanged } from '../prep';
-import { maxDuration, navigate, resetSettings, settings, toast, updateSettings } from '../state';
+import { navigate, resetSettings, settings, toast, updateSettings } from '../state';
 import { Button, Stepper, Switch, TopBar } from './common';
 import { confirmAsk } from './confirm';
 import { Footer, Link } from './Footer';
 
 const MODES: { value: AutoAdvance; label: string }[] = [
   { value: 'off', label: 'Выключен' },
-  { value: 'end', label: 'По окончании трека' },
-  { value: 'after', label: 'Через N секунд' },
+  { value: 'end', label: 'В конце отрывка' },
+  { value: 'after', label: 'Через N с после названия' },
 ];
 
 function offlineHint(): string {
@@ -31,10 +33,53 @@ function offlineHint(): string {
   }
 }
 
+function exportProgress(): void {
+  try {
+    const file = new Blob([JSON.stringify(collect(localStorage), null, 1)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mahiear-progress-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  } catch {
+    toast('Не удалось сохранить файл: браузер не даёт доступ к данным сайта');
+  }
+}
+
+async function importProgress(file: File): Promise<void> {
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    toast('Не удалось прочитать файл');
+    return;
+  }
+  const parsed = parseImport(text);
+  if (!parsed.ok) {
+    toast(parsed.reason);
+    return;
+  }
+  const ok = await confirmAsk(
+    'Заменить прогресс?',
+    'Настройки, статистика и незавершённые прогоны на этом устройстве будут заменены данными из файла.',
+    'Заменить',
+  );
+  if (!ok) return;
+  try {
+    engine.stop();
+    replaceAll(localStorage, parsed.data);
+  } catch {
+    toast('Не удалось записать данные: память браузера недоступна или заполнена');
+    return;
+  }
+  location.reload();
+}
+
 export function SettingsScreen() {
   const s = settings.value;
-  const longest = maxDuration();
-  const bounds = advanceBounds(s.revealDelay, longest);
   const apply = (patch: Parameters<typeof updateSettings>[0]) => {
     updateSettings(patch);
     onSettingsChanged();
@@ -62,44 +107,37 @@ export function SettingsScreen() {
         <fieldset class="row column">
           <legend class="row-label">Автопереход</legend>
           <div class="segmented" role="radiogroup" aria-label="Автопереход">
-            {MODES.map((m) => {
-              const unavailable = m.value === 'after' && !bounds.available;
-              return (
-                <label class={`segment ${s.autoAdvance === m.value ? 'is-on' : ''} ${unavailable ? 'is-disabled' : ''}`} key={m.value}>
-                  <input
-                    type="radio"
-                    name="auto"
-                    value={m.value}
-                    checked={s.autoAdvance === m.value}
-                    disabled={unavailable}
-                    onChange={() => apply({ autoAdvance: m.value })}
-                  />
-                  {m.label}
-                </label>
-              );
-            })}
+            {MODES.map((m) => (
+              <label class={`segment ${s.autoAdvance === m.value ? 'is-on' : ''}`} key={m.value}>
+                <input
+                  type="radio"
+                  name="auto"
+                  value={m.value}
+                  checked={s.autoAdvance === m.value}
+                  onChange={() => apply({ autoAdvance: m.value })}
+                />
+                {m.label}
+              </label>
+            ))}
           </div>
-          {s.autoAdvance === 'after' && bounds.available && (
+          {s.autoAdvance === 'end' && (
+            <p class="row-hint">После показа названия отрывок доиграет до конца, и начнётся следующий.</p>
+          )}
+          {s.autoAdvance === 'after' && (
             <div class="sub-setting">
               <span class="row-hint">
-                N от {bounds.min} до {bounds.max} с: не раньше чем через 3 с после показа названия и не дольше самого длинного
-                отрывка
+                Отсчёт начинается, когда показано название, и идёт, только пока звучит музыка. Короткий отрывок за это время
+                начнётся заново. Если вернуться к отрывку кнопкой «Назад», автопереход для него не сработает.
               </span>
               <Stepper
-                label="Через сколько секунд переходить"
-                value={Math.min(bounds.max, Math.max(bounds.min, s.advanceAfter))}
-                min={bounds.min}
-                max={bounds.max}
+                label="Через сколько секунд после названия переходить"
+                value={s.advanceAfter}
+                min={ADVANCE_MIN}
+                max={ADVANCE_MAX}
                 unit="с"
                 onChange={(v) => apply({ advanceAfter: v })}
               />
             </div>
-          )}
-          {!bounds.available && longest > 0 && (
-            <p class="row-hint">
-              «Через N секунд» недоступен: самый длинный отрывок ({Math.floor(longest)} с) короче минимального времени перехода (
-              {bounds.min} с).
-            </p>
           )}
         </fieldset>
       </section>
@@ -137,7 +175,7 @@ export function SettingsScreen() {
             onClick={async () => {
               const ok = await confirmAsk(
                 'Сбросить статистику?',
-                'Счётчик пройденных прогонов и ответы «Знал» и «Не знал» будут удалены с этого устройства.',
+                'Счётчики прогонов и прослушиваний и ответы «Знал» и «Не знал» будут удалены с этого устройства.',
                 'Сбросить',
               );
               if (ok) {
@@ -148,6 +186,27 @@ export function SettingsScreen() {
           >
             Сбросить статистику
           </Button>
+        </div>
+        <div class="row column">
+          <span class="row-label">Перенос прогресса</span>
+          <span class="row-hint">Файл со статистикой, незавершёнными прогонами и настройками. Его можно открыть на другом устройстве.</span>
+          <div class="row-actions">
+            <Button onClick={exportProgress}>Сохранить в файл</Button>
+            <label class="btn btn-secondary btn-md file-btn">
+              Загрузить из файла
+              <input
+                type="file"
+                accept="application/json,.json"
+                class="sr-only"
+                onChange={(e) => {
+                  const input = e.currentTarget;
+                  const f = input.files?.[0];
+                  input.value = '';
+                  if (f) void importProgress(f);
+                }}
+              />
+            </label>
+          </div>
         </div>
         <p class="row-hint privacy">
           Что сайт хранит на устройстве и на сервере и как это удалить: <Link to={{ name: 'data' }}>О данных</Link>.

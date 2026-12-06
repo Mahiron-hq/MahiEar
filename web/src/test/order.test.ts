@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { catalog, type Manifest, type Track } from '../lib/manifest';
-import { blockSignature, buildOrder, freshOrder, isContiguousByBlock, possibleOrders } from '../lib/order';
+import { blockSignature, buildOrder, freshOrder, freshShuffle, isContiguousByBlock, possibleOrders } from '../lib/order';
 
 const id = (n: number) => n.toString(16).padStart(24, '0');
 
@@ -66,5 +66,18 @@ describe('run order', () => {
   it('signature changes when grouping changes', () => {
     const other = catalog(manifest([13, 3, 1, 8, 7, 5, 1]));
     expect(blockSignature(cat, all)).not.toBe(blockSignature(other, all));
+  });
+
+  it('shuffles everything once without repeating the last order', () => {
+    let prev: string[] | null = null;
+    let split = false;
+    for (let i = 0; i < 100; i++) {
+      const o = freshShuffle(all, prev);
+      expect(o.slice().sort()).toEqual(all.slice().sort());
+      if (prev) expect(o.join()).not.toBe(prev.join());
+      if (!isContiguousByBlock(cat, o)) split = true;
+      prev = o;
+    }
+    expect(split).toBe(true);
   });
 });

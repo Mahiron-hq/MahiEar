@@ -2,6 +2,7 @@ import { computed, signal } from '@preact/signals';
 import { PlayClock } from './audio/clock';
 import { engine } from './audio/engine';
 import { enqueue } from './lib/events';
+import { recordListen } from './lib/stats';
 import { audioUrl } from './lib/manifest';
 import { warm } from './lib/offline';
 import { shuffle as shuffled } from './lib/random';
@@ -101,6 +102,7 @@ function tick(): void {
   if (!counted && clock.elapsed >= 5) {
     counted = true;
     enqueue({ type: 'play', track: t.id });
+    recordListen();
   }
 }
 

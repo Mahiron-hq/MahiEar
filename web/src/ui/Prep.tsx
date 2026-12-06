@@ -2,10 +2,43 @@ import { ArrowLeft, ArrowRight, Check, Pause, Play, RotateCcw, X } from 'lucide-
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { engine } from '../audio/engine';
 import { keyboardMode } from './focus';
-import { answer, back, currentTrack, elapsed, leave, next, retryCurrent, reveal, revealed, run, skip } from '../prep';
-import { catalogState, settings } from '../state';
+import {
+  advanceLeft,
+  answer,
+  atLastRevealed,
+  back,
+  currentTrack,
+  elapsed,
+  finishNow,
+  leave,
+  next,
+  retryCurrent,
+  reveal,
+  revealed,
+  run,
+  skip,
+} from '../prep';
+import { catalogState, screen, settings } from '../state';
 import { Button, ICON, IconButton, Seekbar, TopBar } from './common';
+import { confirmAsk } from './confirm';
 import { KeysButton } from './Keys';
+
+async function exit(): Promise<void> {
+  if (atLastRevealed()) {
+    const ok = await confirmAsk(
+      'Завершить прогон?',
+      'Это последний отрывок. Если завершить сейчас, прогон будет засчитан и откроются итоги.',
+      'Завершить',
+      'Выйти без завершения',
+    );
+    if (ok) {
+      finishNow();
+      return;
+    }
+    if (screen.value.name !== 'prep') return;
+  }
+  leave();
+}
 
 export function Prep() {
   const r = run.value;
@@ -22,7 +55,7 @@ export function Prep() {
   if (!r || !track) {
     return (
       <div class="screen">
-        <TopBar onBack={leave} />
+        <TopBar onBack={() => leave()} />
         {catalogState.value !== 'loading' && <p class="empty">Прогон не найден.</p>}
       </div>
     );
@@ -33,11 +66,13 @@ export function Prep() {
   const left = Math.max(0, delay - elapsed.value);
   const ans = r.answers[track.id];
   const first = r.pos === 0;
+  const auto = advanceLeft.value;
+  const autoTotal = settings.value.advanceAfter;
 
   return (
     <div class="screen prep">
       <TopBar
-        onBack={leave}
+        onBack={() => void exit()}
         right={
           <>
             <span class="counter tabular" aria-label={`Отрывок ${r.pos + 1} из ${r.order.length}`}>
@@ -48,7 +83,7 @@ export function Prep() {
         }
       />
       <h1 class="sr-only">Подготовка</h1>
-      {r.kind === 'selective' && <p class="prep-kind">{r.label}</p>}
+      {r.kind !== 'full' && <p class="prep-kind">{r.label}</p>}
 
       <section class="stage" aria-live="polite" ref={stageRef}>
         {status === 'failed' ? (
@@ -140,8 +175,20 @@ export function Prep() {
           </IconButton>
           <div class="transport-side is-end">
             {shown && (
-              <Button variant="quiet" class="nav-btn nav-forward" onClick={next}>
-                {r.pos === r.order.length - 1 ? 'Завершить' : 'Вперёд'} <ArrowRight {...ICON} />
+              <Button
+                variant="quiet"
+                class={`nav-btn nav-forward ${auto !== null ? 'is-counting' : ''}`}
+                onClick={next}
+                aria-label={auto !== null ? `${r.pos === r.order.length - 1 ? 'Завершить' : 'Вперёд'}, автоматически через ${Math.ceil(auto)} с` : undefined}
+              >
+                {auto !== null && (
+                  <span class="advance-fill" aria-hidden="true" style={{ transform: `scaleX(${autoTotal > 0 ? 1 - auto / autoTotal : 1})` }} />
+                )}
+                <span class="nav-forward-text">
+                  {r.pos === r.order.length - 1 ? 'Завершить' : 'Вперёд'}
+                  {auto !== null && <span class="advance-left tabular"> · {Math.ceil(auto)} с</span>}
+                </span>{' '}
+                <ArrowRight {...ICON} />
               </Button>
             )}
           </div>

@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod config;
+pub mod content;
 pub mod db;
 pub mod http;
 pub mod library;

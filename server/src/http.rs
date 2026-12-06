@@ -2,6 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -21,6 +22,7 @@ use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Pr
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::catalog::{Manifest, is_audio_id};
+use crate::content;
 use crate::db::{self, Db, Event, EventKind};
 use crate::library::unix_now;
 use crate::pages;
@@ -34,8 +36,20 @@ pub struct Limits {
     plays: DefaultKeyedRateLimiter<IpAddr>,
     completions: DefaultKeyedRateLimiter<IpAddr>,
     logs: DefaultKeyedRateLimiter<IpAddr>,
+    plays_daily: DefaultKeyedRateLimiter<IpAddr>,
+    completions_daily: DefaultKeyedRateLimiter<IpAddr>,
     plays_total: DefaultDirectRateLimiter,
     completions_total: DefaultDirectRateLimiter,
+    plays_total_daily: DefaultDirectRateLimiter,
+    completions_total_daily: DefaultDirectRateLimiter,
+    logs_total: DefaultDirectRateLimiter,
+    logs_dropped: AtomicU64,
+}
+
+const DAY: Duration = Duration::from_secs(86_400);
+
+fn daily(count: u32) -> Quota {
+    quota(DAY / count.max(1), count)
 }
 
 fn quota(per: Duration, burst: u32) -> Quota {
@@ -53,8 +67,14 @@ impl Default for Limits {
             plays: RateLimiter::keyed(quota(Duration::from_secs(4), 60)),
             completions: RateLimiter::keyed(quota(Duration::from_secs(120), 4)),
             logs: RateLimiter::keyed(quota(Duration::from_secs(10), 5)),
+            plays_daily: RateLimiter::keyed(daily(600)),
+            completions_daily: RateLimiter::keyed(daily(10)),
             plays_total: RateLimiter::direct(quota(Duration::from_millis(5), 2000)),
             completions_total: RateLimiter::direct(quota(Duration::from_secs(1), 50)),
+            plays_total_daily: RateLimiter::direct(daily(20_000)),
+            completions_total_daily: RateLimiter::direct(daily(300)),
+            logs_total: RateLimiter::direct(quota(Duration::from_secs(2), 30)),
+            logs_dropped: AtomicU64::new(0),
         }
     }
 }
@@ -66,6 +86,12 @@ impl Limits {
         self.plays.retain_recent();
         self.completions.retain_recent();
         self.logs.retain_recent();
+        self.plays_daily.retain_recent();
+        self.completions_daily.retain_recent();
+    }
+
+    pub fn take_dropped_logs(&self) -> u64 {
+        self.logs_dropped.swap(0, Ordering::Relaxed)
     }
 }
 
@@ -111,6 +137,8 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index_page))
         .route("/index.html", get(index_page))
         .route("/a/{file}", get(audio))
+        .route("/sitemap.xml", get(sitemap))
+        .route("/llms.txt", get(llms))
         .fallback_service(web)
         .layer(middleware::from_fn_with_state(state.clone(), throttle))
         .layer(middleware::from_fn(resolve_client))
@@ -164,12 +192,32 @@ async fn app_page(st: &AppState, path: &str, headers: &HeaderMap) -> Response {
             return error_page(&st.web_dir, StatusCode::SERVICE_UNAVAILABLE).await;
         }
     };
-    let unknown_track = path
-        .trim_end_matches('/')
+    let norm = if path.len() > 1 {
+        path.strip_suffix('/').unwrap_or(path)
+    } else {
+        path
+    };
+    let norm = if norm == "/index.html" { "/" } else { norm };
+    let set = st.current.load_full();
+    let track = norm
         .strip_prefix("/playlist/")
-        .is_some_and(|id| !st.current.load().contains(id));
-    let meta = pages::meta_for(if unknown_track { "/missing" } else { path });
-    let html = pages::render(&shell, &meta, &public_base(st, headers));
+        .map(|id| set.tracks.iter().find(|t| t.id == id));
+    let mut meta = pages::meta_for(if matches!(track, Some(None)) {
+        "/missing"
+    } else {
+        norm
+    });
+    if let Some(Some(t)) = track {
+        meta.title = format!("{} · MahiEar", t.title()).into();
+    }
+    let base = public_base(st, headers);
+    let about = content::about(if meta.found { norm } else { "/missing" }, &set);
+    let ld = if meta.found {
+        content::structured(norm, &set, &base, meta.description)
+    } else {
+        Vec::new()
+    };
+    let html = pages::render(&shell, &meta, &base, &ld, Some(&about));
     let styles: String = pages::inline_style_hashes(&html)
         .into_iter()
         .map(|h| format!(" {h}"))
@@ -212,11 +260,14 @@ pub fn is_app_route(path: &str) -> bool {
             | "/prep/selective"
             | "/prep/result"
             | "/prep/selective/result"
+            | "/prep/random"
+            | "/prep/random/result"
             | "/select"
             | "/playlist"
             | "/settings"
             | "/stats"
             | "/data"
+            | "/order"
     ) || p.strip_prefix("/playlist/").is_some_and(is_audio_id)
 }
 
@@ -358,6 +409,22 @@ async fn headers(req: Request, next: Next) -> Response {
     res
 }
 
+async fn sitemap(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/xml; charset=utf-8")],
+        content::sitemap(&public_base(&st, &headers)),
+    )
+        .into_response()
+}
+
+async fn llms(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        content::llms(&st.current.load(), &public_base(&st, &headers)),
+    )
+        .into_response()
+}
+
 async fn manifest(State(st): State<AppState>, req_headers: HeaderMap) -> Response {
     let m = st.current.load_full();
     let etag = format!("\"{}\"", m.version);
@@ -481,12 +548,16 @@ async fn events(
             EventKind::Play { track } => {
                 current.contains(track)
                     && st.limits.plays.check_key(&ip).is_ok()
+                    && st.limits.plays_daily.check_key(&ip).is_ok()
                     && st.limits.plays_total.check().is_ok()
+                    && st.limits.plays_total_daily.check().is_ok()
             }
             EventKind::Complete => {
                 !current.tracks.is_empty()
                     && st.limits.completions.check_key(&ip).is_ok()
+                    && st.limits.completions_daily.check_key(&ip).is_ok()
                     && st.limits.completions_total.check().is_ok()
+                    && st.limits.completions_total_daily.check().is_ok()
             }
         };
         ack.push(id.clone());
@@ -528,6 +599,10 @@ async fn client_log(
     body: Result<Json<ClientLog>, axum::extract::rejection::JsonRejection>,
 ) -> StatusCode {
     if st.limits.logs.check_key(&ip).is_err() {
+        return StatusCode::TOO_MANY_REQUESTS;
+    }
+    if st.limits.logs_total.check().is_err() {
+        st.limits.logs_dropped.fetch_add(1, Ordering::Relaxed);
         return StatusCode::TOO_MANY_REQUESTS;
     }
     let Ok(Json(log)) = body else {

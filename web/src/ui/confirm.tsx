@@ -5,16 +5,21 @@ interface Ask {
   title: string;
   text: string;
   ok: string;
+  cancel: string;
   resolve: (v: boolean) => void;
 }
 
 const ask = signal<Ask | null>(null);
 
-export function confirmAsk(title: string, text: string, ok: string): Promise<boolean> {
+export function confirmAsk(title: string, text: string, ok: string, cancel = 'Отмена'): Promise<boolean> {
   ask.value?.resolve(false);
   return new Promise((resolve) => {
-    ask.value = { title, text, ok, resolve };
+    ask.value = { title, text, ok, cancel, resolve };
   });
+}
+
+export function dismissConfirm(): void {
+  if (ask.value) close(false);
 }
 
 function close(v: boolean): void {
@@ -32,7 +37,7 @@ export function ConfirmHost() {
       onClose={() => close(false)}
       actions={
         <>
-          <Button onClick={() => close(false)}>Отмена</Button>
+          <Button onClick={() => close(false)}>{a?.cancel ?? 'Отмена'}</Button>
           <Button variant="primary" onClick={() => close(true)}>
             {a?.ok ?? 'Да'}
           </Button>

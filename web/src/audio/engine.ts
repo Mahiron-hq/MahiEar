@@ -28,6 +28,7 @@ export interface LoadOptions {
   autoplay: boolean;
   loop: boolean;
   meta: MediaMeta;
+  startDelayMs?: number;
 }
 
 const RETRY_DELAYS = [800, 2000, 4500];
@@ -51,6 +52,7 @@ class AudioEngine {
   private wantPlay = false;
   private attempts = 0;
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
   private stallTimer: ReturnType<typeof setTimeout> | undefined;
   private resumeAt = 0;
   private lastPos = 0;
@@ -112,6 +114,7 @@ class AudioEngine {
   load(o: LoadOptions): void {
     const el = this.audio();
     this.token++;
+    clearTimeout(this.startTimer);
     clearTimeout(this.retryTimer);
     clearTimeout(this.stallTimer);
     this.opts = o;
@@ -129,7 +132,15 @@ class AudioEngine {
     el.load();
     this.setMeta(o.meta);
     this.status.value = o.autoplay ? 'loading' : 'paused';
-    if (o.autoplay) this.startPlayback();
+    const delay = o.startDelayMs ?? 0;
+    if (o.autoplay && delay > 0) {
+      this.ensureGraph();
+      if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
+      const token = this.token;
+      this.startTimer = setTimeout(() => {
+        if (token === this.token && this.wantPlay) this.startPlayback();
+      }, delay);
+    } else if (o.autoplay) this.startPlayback();
     this.watchLoading();
   }
 
@@ -146,6 +157,7 @@ class AudioEngine {
   stop(owner?: Owner): void {
     if (owner && this.owner.value !== owner) return;
     this.token++;
+    clearTimeout(this.startTimer);
     clearTimeout(this.retryTimer);
     clearTimeout(this.stallTimer);
     this.wantPlay = false;
@@ -175,6 +187,7 @@ class AudioEngine {
 
   pause(): void {
     this.wantPlay = false;
+    clearTimeout(this.startTimer);
     clearTimeout(this.stallTimer);
     this.el?.pause();
     if (this.opts && this.status.value !== 'failed' && this.status.value !== 'offline') this.status.value = 'paused';

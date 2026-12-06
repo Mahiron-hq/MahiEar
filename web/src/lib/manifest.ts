@@ -24,7 +24,6 @@ export interface Catalog {
   manifest: Manifest;
   byId: Map<string, Track>;
   blockOf: Map<string, number>;
-  maxDuration: number;
 }
 
 const ID = /^[0-9a-f]{24}$/;
@@ -78,8 +77,7 @@ export function catalog(manifest: Manifest): Catalog {
   const byId = new Map(manifest.tracks.map((t) => [t.id, t]));
   const blockOf = new Map<string, number>();
   manifest.blocks.forEach((b, i) => b.tracks.forEach((id) => blockOf.set(id, i)));
-  const maxDuration = manifest.tracks.reduce((m, t) => Math.max(m, t.duration), 0);
-  return { manifest, byId, blockOf, maxDuration };
+  return { manifest, byId, blockOf };
 }
 
 export function titleLevels(t: Track): string[] {
