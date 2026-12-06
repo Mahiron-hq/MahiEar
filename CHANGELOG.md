@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-06
 
 ### Added
 - Several quizzes on one site. `/` lists the quizzes; each quiz lives under its own address, for example `/weber-schubert/playlist`. A finished quiz is marked "Подготовка завершена".
@@ -14,6 +14,7 @@
 - Reports per quiz: daily, or weekly on Monday for quizzes marked `weekly`.
 - Progress files use format 2; files of format 1 are loaded into the old quiz.
 - The order link is shown on `/` and in the footer only.
+- The order page says that a written contract is made for every order.
 - Tab titles name the quiz.
 - "Сбросить статистику" in the settings clears the statistics of every quiz.
 - The excerpt list PDF is a menu item of the quiz home.
