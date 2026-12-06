@@ -1,3 +1,6 @@
+pub mod access;
+pub mod account;
+pub mod bot;
 pub mod catalog;
 pub mod config;
 pub mod content;

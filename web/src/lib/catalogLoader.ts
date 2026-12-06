@@ -1,7 +1,8 @@
 import { engine } from '../audio/engine';
 import { cat, catalogState, screen, settings, updateSettings } from '../state';
+import { hasAccess } from './account';
 import { reportError } from './log';
-import { catalog, parseManifest, type Manifest } from './manifest';
+import { catalog, type Manifest } from './manifest';
 import { syncOffline } from './offline';
 import { parseStored, qkey, quiz, quizList, quizMeta, splitQuizKey, type QuizMeta, type Stored } from './quizzes';
 import { load, remove, save, storedKeys } from './storage';
@@ -24,7 +25,7 @@ export function initCatalog(applied: (prev: Manifest | null, next: Manifest) => 
 
 function listedMeta(code: string): QuizMeta | null {
   const q = quizList.value?.find((x) => x.code === code);
-  return q ? { code: q.code, title: q.title, finished: q.finished } : null;
+  return q ? { code: q.code, title: q.title, finished: q.finished, restricted: q.restricted } : null;
 }
 
 export function selectQuiz(code: string): void {
@@ -118,13 +119,17 @@ function apply(s: Stored, persist: boolean): void {
   }
 }
 
+// closed quizzes stay on the device only while there is access
 export function offlineIds(): string[] {
   const ids: string[] = [];
   for (const k of storedKeys()) {
     const q = splitQuizKey(k);
     if (!q || q.name !== 'manifest.v1' || q.code === quiz.value) continue;
-    const l = load(k, parseManifest);
-    if (l.status === 'ok') ids.push(...l.value.tracks.map((t) => t.id));
+    const code = q.code;
+    const l = load(k, (raw) => parseStored(raw, code));
+    if (l.status === 'ok' && !(l.value.meta?.restricted && !hasAccess(code)))
+      ids.push(...l.value.manifest.tracks.map((t) => t.id));
   }
-  return [...(cat.value?.manifest.tracks.map((t) => t.id) ?? []), ...ids];
+  const own = quizMeta.value?.restricted && !hasAccess(quiz.value) ? [] : (cat.value?.manifest.tracks.map((t) => t.id) ?? []);
+  return [...own, ...ids];
 }

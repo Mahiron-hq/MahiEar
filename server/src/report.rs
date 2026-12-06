@@ -96,9 +96,10 @@ async fn report_pass(
         let s = Arc::clone(schedule);
         let title = q.info.title.clone();
         let quiz = code.clone();
+        let restricted = q.info.restricted();
         match db
             .call(move |c| {
-                db::close_report_period(c, &quiz, now.as_second(), |d| {
+                db::close_report_period(c, &quiz, now.as_second(), restricted, |d| {
                     render_report(d, &s, &title, cadence)
                 })
             })
@@ -145,15 +146,28 @@ pub fn render_report(
         schedule.format(d.period_end)
     );
     let name = escape(title);
+    let access = d.access.map(|a| {
+        format!(
+            "Доступ: заявок +{}, выдано +{}, входов на сайт +{}",
+            a.requests, a.grants, a.logins
+        )
+    });
+    let quiet_access = d
+        .access
+        .is_none_or(|a| a.requests == 0 && a.grants == 0 && a.logins == 0);
     if d.changes.is_empty() && d.new_completions == 0 {
         let span = d.period_end - d.period_start;
-        let text = if span <= 26 * 3600 {
+        let mut text = if span <= 26 * 3600 {
             format!("{name}: за сутки изменений нет")
         } else if cadence == Cadence::Weekly && span <= 8 * 86_400 {
             format!("{name}: за неделю изменений нет")
         } else {
             format!("{name}: изменений нет\n<i>{}</i>", escape(&period))
         };
+        if !quiet_access && let Some(a) = &access {
+            text.push('\n');
+            text.push_str(a);
+        }
         return vec![text];
     }
     let new_plays: i64 = d.changes.iter().map(|c| c.plays).sum();
@@ -198,6 +212,10 @@ pub fn render_report(
     lines.push("<b>Всего</b>".to_owned());
     lines.push(format!("Прослушиваний: {}", d.total_plays));
     lines.push(format!("Завершённых прогонов: {}", d.total_completions));
+    if let Some(a) = access {
+        lines.push(String::new());
+        lines.push(a);
+    }
     chunk(&lines)
 }
 
@@ -259,6 +277,7 @@ pub async fn run_maintenance(db: Arc<Db>, backup_dir: PathBuf, cancel: Cancellat
             let res = db
                 .call(move |c| {
                     db::prune_seen(c, before)?;
+                    crate::access::prune(c, unix_now())?;
                     db::backup_to(c, &target)
                 })
                 .await;
@@ -392,7 +411,47 @@ mod tests {
             total_completions: 3,
             spike_plays: None,
             spike_completions: None,
+            access: None,
         }
+    }
+
+    #[test]
+    fn restricted_quizzes_report_access() {
+        let s = moscow();
+        let mut d = data(Vec::new(), 0, 86_400);
+        d.access = Some(crate::access::Counts::default());
+        let quiet = render_report(&d, &s, "Q", Cadence::Daily);
+        assert_eq!(quiet, vec!["Q: за сутки изменений нет".to_owned()]);
+        d.access = Some(crate::access::Counts {
+            requests: 2,
+            grants: 1,
+            logins: 3,
+        });
+        let text = render_report(&d, &s, "Q", Cadence::Daily).join(
+            "
+",
+        );
+        assert!(
+            text.contains("Доступ: заявок +2, выдано +1, входов на сайт +3"),
+            "{text}"
+        );
+        let mut d = data(
+            vec![TrackDelta {
+                title: "T".into(),
+                plays: 1,
+            }],
+            0,
+            86_400,
+        );
+        d.access = Some(crate::access::Counts::default());
+        let text = render_report(&d, &s, "Q", Cadence::Daily).join(
+            "
+",
+        );
+        assert!(
+            text.contains("Доступ: заявок +0, выдано +0, входов на сайт +0"),
+            "{text}"
+        );
     }
 
     #[test]

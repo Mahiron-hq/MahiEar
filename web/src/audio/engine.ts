@@ -62,6 +62,7 @@ class AudioEngine {
   private silentCheck: ReturnType<typeof setTimeout> | undefined;
   private seekPending = false;
   private lastSeen = -1;
+  private held = false;
 
   private audio(): HTMLAudioElement {
     if (this.el) return this.el;
@@ -229,6 +230,13 @@ class AudioEngine {
     this.applyGain(false);
   }
 
+  // silent until the server confirms that this device may play
+  hold(on: boolean): void {
+    if (this.held === on) return;
+    this.held = on;
+    this.applyGain(true);
+  }
+
   setMeta(meta: MediaMeta): void {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     try {
@@ -304,7 +312,7 @@ class AudioEngine {
 
   private applyGain(immediate: boolean): void {
     const db = this.normalize && this.opts ? this.opts.gainDb : 0;
-    const target = 10 ** (db / 20) * this.volume;
+    const target = this.held ? 0 : 10 ** (db / 20) * this.volume;
     if (this.graph === 'webaudio' && this.gainNode && this.ctx) {
       const g = this.gainNode.gain;
       try {

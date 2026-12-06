@@ -56,6 +56,7 @@ pub struct ReportData {
     pub total_completions: i64,
     pub spike_plays: Option<i64>,
     pub spike_completions: Option<i64>,
+    pub access: Option<crate::access::Counts>,
 }
 
 const SPIKE_HISTORY: i64 = 7;
@@ -92,7 +93,7 @@ pub struct OutboxItem {
     pub attempts: i64,
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS analysis(
@@ -143,6 +144,54 @@ CREATE TABLE IF NOT EXISTS outbox(
     created_at INTEGER NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS tg_users(
+    id INTEGER PRIMARY KEY,
+    first_name TEXT NOT NULL,
+    last_name TEXT,
+    username TEXT,
+    created_at INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tg_users_username ON tg_users(username COLLATE NOCASE);
+CREATE TABLE IF NOT EXISTS access(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    quiz TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending', 'granted', 'denied')),
+    updated_at INTEGER NOT NULL,
+    UNIQUE(user_id, quiz)
+);
+CREATE TABLE IF NOT EXISTS pending_grants(
+    username TEXT NOT NULL COLLATE NOCASE,
+    quiz TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY(username, quiz)
+);
+CREATE TABLE IF NOT EXISTS sessions(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash BLOB NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL,
+    device TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    seen_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS logins(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code_hash BLOB NOT NULL UNIQUE,
+    secret_hash BLOB NOT NULL UNIQUE,
+    device TEXT NOT NULL,
+    quiz TEXT,
+    created_at INTEGER NOT NULL,
+    user_id INTEGER,
+    state TEXT NOT NULL CHECK(state IN ('new', 'opened', 'confirmed', 'cancelled', 'used'))
+);
+CREATE TABLE IF NOT EXISTS access_events(
+    at INTEGER NOT NULL,
+    quiz TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('request', 'grant', 'login'))
+);
+CREATE INDEX IF NOT EXISTS access_events_at ON access_events(at);
 ";
 
 // databases from before quizzes had a code: everything belongs to the old quiz
@@ -424,6 +473,7 @@ pub fn close_report_period(
     conn: &mut Connection,
     quiz: &str,
     now: i64,
+    with_access: bool,
     render: impl FnOnce(&ReportData) -> Vec<String>,
 ) -> Result<ReportData, DbError> {
     let tx = conn.transaction()?;
@@ -485,6 +535,11 @@ pub fn close_report_period(
             new_completions,
             SPIKE_MIN_COMPLETIONS,
         ),
+        access: if with_access {
+            Some(crate::access::counts(&tx, quiz, period_start, now)?)
+        } else {
+            None
+        },
         changes,
         new_completions,
         total_plays,
@@ -699,13 +754,13 @@ mod tests {
                 1,
             )
             .expect("record");
-            let r = close_report_period(c, Q, 100, |_| vec!["r1".into()]).expect("report");
+            let r = close_report_period(c, Q, 100, false, |_| vec!["r1".into()]).expect("report");
             assert_eq!(r.period_start, 0);
             assert_eq!(r.changes.len(), 2);
             assert_eq!(r.changes[0].plays, 2);
             assert_eq!(r.total_plays, 3);
             record_events(c, &[play("e4", Q, "b")], 101).expect("record");
-            let r = close_report_period(c, Q, 200, |_| vec!["r2".into()]).expect("report");
+            let r = close_report_period(c, Q, 200, false, |_| vec!["r2".into()]).expect("report");
             assert_eq!(r.period_start, 100);
             assert_eq!(
                 r.changes,
@@ -715,7 +770,7 @@ mod tests {
                 }]
             );
             assert_eq!(r.new_completions, 0);
-            let r = close_report_period(c, Q, 300, |_| Vec::new()).expect("report");
+            let r = close_report_period(c, Q, 300, false, |_| Vec::new()).expect("report");
             assert!(r.changes.is_empty());
             let first = outbox_next(c).expect("outbox").expect("item");
             assert_eq!(first.text, "r1");
@@ -730,10 +785,10 @@ mod tests {
             init_report_clock(c, Q, 0).expect("init");
             init_report_clock(c, R, 50).expect("init");
             record_events(c, &[play("e1", R, "b"), complete("e2", R)], 60).expect("record");
-            let q = close_report_period(c, Q, 100, |_| Vec::new()).expect("report");
+            let q = close_report_period(c, Q, 100, false, |_| Vec::new()).expect("report");
             assert!(q.changes.is_empty());
             assert_eq!((q.total_plays, q.total_completions), (0, 0));
-            let r = close_report_period(c, R, 100, |_| Vec::new()).expect("report");
+            let r = close_report_period(c, R, 100, false, |_| Vec::new()).expect("report");
             assert_eq!(r.period_start, 50);
             assert_eq!((r.total_plays, r.new_completions), (1, 1));
             assert_eq!(last_report_at(c, Q).expect("clock"), Some(100));
@@ -756,7 +811,7 @@ mod tests {
             apply_set(c, Q, &manifest(&["a"]), 0).expect("apply");
             init_report_clock(c, Q, 1000).expect("init");
             record_events(c, &[play("e1", Q, "a")], 5).expect("record");
-            let r = close_report_period(c, Q, 500, |_| Vec::new()).expect("report");
+            let r = close_report_period(c, Q, 500, false, |_| Vec::new()).expect("report");
             assert_eq!(r.changes.len(), 1);
             let history: i64 = c
                 .query_row("SELECT COUNT(*) FROM report_history", [], |r| r.get(0))
@@ -781,7 +836,7 @@ mod tests {
                 .expect("row");
             assert_eq!(archived, 1);
             record_events(c, &[play("e3", Q, "a")], 6).expect("record");
-            let r = close_report_period(c, Q, 10, |_| Vec::new()).expect("report");
+            let r = close_report_period(c, Q, 10, false, |_| Vec::new()).expect("report");
             assert_eq!(r.total_plays, 1);
             assert_eq!(r.changes.len(), 2);
         });
@@ -948,7 +1003,8 @@ mod tests {
         )
         .expect("record");
         assert_eq!(applied, 1);
-        let r = close_report_period(c, LEGACY_CODE, 1000 + 86_400, |_| Vec::new()).expect("report");
+        let r = close_report_period(c, LEGACY_CODE, 1000 + 86_400, false, |_| Vec::new())
+            .expect("report");
         assert_eq!(r.period_start, 1000);
         assert_eq!(
             r.changes,

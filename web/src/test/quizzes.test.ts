@@ -108,13 +108,20 @@ describe('moving the single-quiz data into the old quiz', () => {
 
 describe('quiz metadata from the server', () => {
   it('parses quiz info and the quiz list', () => {
-    expect(parseQuizMeta({ code: 'x', title: 'Икс', finished: true })).toEqual({ code: 'x', title: 'Икс', finished: true });
-    expect(parseQuizMeta({ code: 'x', title: 'Икс' })).toEqual({ code: 'x', title: 'Икс', finished: false });
+    expect(parseQuizMeta({ code: 'x', title: 'Икс', finished: true })).toEqual({ code: 'x', title: 'Икс', finished: true, restricted: false });
+    expect(parseQuizMeta({ code: 'x', title: 'Икс' })).toEqual({ code: 'x', title: 'Икс', finished: false, restricted: false });
+    expect(parseQuizMeta({ code: 'x', title: 'Икс', restricted: true })?.restricted).toBe(true);
+    expect(parseQuizMeta({ code: 'x', title: 'Икс', restricted: 'yes' })?.restricted).toBe(false);
     expect(parseQuizMeta({ code: 'x', title: 'Икс', finished: 'yes' })?.finished).toBe(false);
     for (const bad of [null, 1, 'x', {}, { code: 'x' }, { code: 'prep', title: 't' }, { code: 'X', title: 't' }, { code: 'x', title: '' }, { code: 'x', title: 't'.repeat(201) }])
       expect(parseQuizMeta(bad)).toBeNull();
 
-    const list = { quizzes: [{ code: 'a1', title: 'A', finished: false, tracks: 40, works: 12 }, { code: 'b', title: 'B', finished: true, tracks: 0, works: 0 }] };
+    const list = {
+      quizzes: [
+        { code: 'a1', title: 'A', finished: false, restricted: true, tracks: 40, works: 12 },
+        { code: 'b', title: 'B', finished: true, restricted: false, tracks: 0, works: 0 },
+      ],
+    };
     expect(parseQuizList(list)).toEqual(list.quizzes);
     expect(parseQuizList({ quizzes: [] })).toEqual([]);
     for (const bad of [

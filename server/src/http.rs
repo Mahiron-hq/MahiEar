@@ -23,6 +23,9 @@ use tower_http::compression::CompressionLayer;
 use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::services::{ServeDir, ServeFile};
 
+use crate::access::Playback;
+use crate::account;
+use crate::bot::Bot;
 use crate::catalog::{Manifest, is_audio_id};
 use crate::content;
 use crate::db::{self, Db, Event, EventKind};
@@ -30,7 +33,7 @@ use crate::library::unix_now;
 use crate::pages;
 use crate::pages::Page;
 use crate::pdf;
-use crate::quiz::{self, Site};
+use crate::quiz::{self, AudioGate, Site};
 
 const MAX_EVENTS_PER_BATCH: usize = 200;
 const MAX_BODY: usize = 32 * 1024;
@@ -49,6 +52,9 @@ pub struct Limits {
     completions_total_daily: DefaultDirectRateLimiter,
     logs_total: DefaultDirectRateLimiter,
     logs_dropped: AtomicU64,
+    pub(crate) login_start: DefaultKeyedRateLimiter<IpAddr>,
+    pub(crate) login_poll: DefaultKeyedRateLimiter<IpAddr>,
+    pub(crate) playback: DefaultKeyedRateLimiter<IpAddr>,
 }
 
 const DAY: Duration = Duration::from_secs(86_400);
@@ -80,6 +86,9 @@ impl Default for Limits {
             completions_total_daily: RateLimiter::direct(daily(300)),
             logs_total: RateLimiter::direct(quota(Duration::from_secs(2), 30)),
             logs_dropped: AtomicU64::new(0),
+            login_start: RateLimiter::keyed(quota(Duration::from_secs(30), 10)),
+            login_poll: RateLimiter::keyed(quota(Duration::from_millis(500), 30)),
+            playback: RateLimiter::keyed(quota(Duration::from_secs(1), 30)),
         }
     }
 }
@@ -93,6 +102,9 @@ impl Limits {
         self.logs.retain_recent();
         self.plays_daily.retain_recent();
         self.completions_daily.retain_recent();
+        self.login_start.retain_recent();
+        self.login_poll.retain_recent();
+        self.playback.retain_recent();
     }
 
     pub fn take_dropped_logs(&self) -> u64 {
@@ -114,6 +126,10 @@ pub struct AppState {
     pub public_url: Option<Arc<str>>,
     pub limits: Arc<Limits>,
     pub pdfs: Arc<PdfCache>,
+    pub bot: Option<Bot>,
+    // the Telegram account that runs the access bot; it can open every closed quiz
+    pub admin: Option<i64>,
+    pub playback: Arc<Playback>,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -123,6 +139,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/quizzes/{code}/manifest", get(quiz_manifest))
         .route("/api/events", post(events))
         .route("/api/log", post(client_log))
+        .route("/api/me", get(account::me))
+        .route("/api/auth/start", post(account::start))
+        .route("/api/auth/poll", post(account::poll))
+        .route("/api/auth/logout", post(account::logout))
+        .route("/api/access/request", post(account::request))
+        .route("/api/play", post(account::play))
         .route("/api/health", get(|| async { "ok" }))
         .layer(DefaultBodyLimit::max(MAX_BODY));
 
@@ -457,6 +479,7 @@ struct QuizSummary<'a> {
     code: &'a str,
     title: &'a str,
     finished: bool,
+    restricted: bool,
     tracks: usize,
     works: usize,
 }
@@ -469,6 +492,7 @@ async fn quiz_list(State(st): State<AppState>) -> Response {
             code: &q.info.code,
             title: &q.info.title,
             finished: q.info.finished,
+            restricted: q.info.restricted(),
             tracks: q.manifest.tracks.len(),
             works: q.manifest.blocks.len(),
         })
@@ -492,6 +516,7 @@ struct QuizHeader<'a> {
     code: &'a str,
     title: &'a str,
     finished: bool,
+    restricted: bool,
 }
 
 async fn quiz_manifest(
@@ -504,7 +529,15 @@ async fn quiz_manifest(
         return StatusCode::NOT_FOUND.into_response();
     };
     let header_hash = hex::encode(
-        &sha2::Sha256::digest(format!("{}\n{}", q.info.title, q.info.finished).as_bytes())[..4],
+        &sha2::Sha256::digest(
+            format!(
+                "{}\n{}\n{}",
+                q.info.title,
+                q.info.finished,
+                q.info.restricted()
+            )
+            .as_bytes(),
+        )[..4],
     );
     let etag = format!("\"{}-{header_hash}\"", q.manifest.version);
     if not_modified(&req_headers, &etag) {
@@ -521,6 +554,7 @@ async fn quiz_manifest(
                 code: &q.info.code,
                 title: &q.info.title,
                 finished: q.info.finished,
+                restricted: q.info.restricted(),
             },
         }),
     )
@@ -616,19 +650,47 @@ async fn audio(State(st): State<AppState>, Path(file): Path<String>, req: Reques
     let Some(id) = file.strip_suffix(".mp3").filter(|id| is_audio_id(id)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !st.site.load().audio_allowed(id) {
+    let gate = st.site.load().audio_gate(id);
+    if gate == AudioGate::Hidden {
         return StatusCode::NOT_FOUND.into_response();
     }
     if opened_directly(req.headers()) {
         return error_page(&st.web_dir, StatusCode::FORBIDDEN).await;
     }
+    let restricted = if let AudioGate::Restricted(quizzes) = gate {
+        let allowed = match account::session(&st, req.headers()).await {
+            Ok(Some(s)) => account::allowed(&st, s.user, quizzes)
+                .await
+                .unwrap_or(false),
+            Ok(None) => false,
+            Err(e) => {
+                tracing::error!(error = %e, "session check failed");
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+        };
+        if !allowed {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::CACHE_CONTROL, "no-store")],
+            )
+                .into_response();
+        }
+        true
+    } else {
+        false
+    };
     let path = st.audio_dir.join(format!("{id}.mp3"));
     match ServeFile::new(&path).oneshot(req).await {
         Ok(mut res) => {
-            if res.status().is_success() {
+            if res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED {
+                // closed excerpts are checked again on every use, so a revoked access takes effect
                 res.headers_mut().insert(
                     header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                    HeaderValue::from_static(if restricted {
+                        "private, no-cache"
+                    } else {
+                        "public, max-age=31536000, immutable"
+                    }),
                 );
                 // otherwise the browser cache answers a directly opened link without asking
                 res.headers_mut().insert(
@@ -721,6 +783,7 @@ struct Ack {
 async fn events(
     State(st): State<AppState>,
     Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
     body: Result<Json<EventBatch>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     if st.limits.requests.check_key(&ip).is_err() {
@@ -734,6 +797,26 @@ async fn events(
     }
 
     let site = st.site.load_full();
+    // restricted quizzes count only listeners who have access
+    let open_to: HashMap<String, bool> = {
+        let codes: Vec<String> = site.restricted().map(|q| q.info.code.clone()).collect();
+        let session = if codes.is_empty() {
+            None
+        } else {
+            account::session(&st, &headers).await.ok().flatten()
+        };
+        let mut map = HashMap::new();
+        for code in codes {
+            let ok = match &session {
+                Some(s) => account::allowed(&st, s.user, vec![code.clone()])
+                    .await
+                    .unwrap_or(false),
+                None => false,
+            };
+            map.insert(code, ok);
+        }
+        map
+    };
     let mut ack = Vec::with_capacity(batch.events.len());
     let mut accepted = Vec::new();
     let mut dropped = 0usize;
@@ -748,7 +831,9 @@ async fn events(
         let id = uuid.hyphenated().to_string();
         // clients from before several quizzes send no code
         let code = quiz.unwrap_or_else(|| quiz::LEGACY_CODE.to_owned());
-        let target = site.reachable(&code);
+        let target = site
+            .reachable(&code)
+            .filter(|q| !q.info.restricted() || open_to.get(&q.info.code) == Some(&true));
         let (kind, plausible) = match track {
             Some(track) => {
                 let ok = target.is_some_and(|q| q.manifest.contains(&track))

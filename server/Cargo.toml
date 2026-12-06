@@ -1,6 +1,6 @@
 [package]
 name = "mahiear-server"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "CC-BY-NC-SA-4.0"
 
@@ -9,6 +9,7 @@ anyhow = "1.0.104"
 arc-swap = "1.9.3"
 axum = "0.8.9"
 base64 = "0.23.1"
+getrandom = "0.3.4"
 governor = "0.10.4"
 hex = "0.4.3"
 jiff = "0.2.38"

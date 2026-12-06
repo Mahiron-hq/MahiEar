@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.3.0] - 2026-12-06
+
+### Added
+- Closed quizzes with Telegram login. A quiz marked `"access": "telegram"` in `quizzes.json` shows its title, excerpt count and PDF list to everyone, but its excerpts play only for people who were given access.
+- Login through the bot @MahiEar_access_bot: the site gives a one-time link, the bot asks to confirm the login, the page continues by itself. No passwords; the site gets only the Telegram id, name and username.
+- A short login code on the site for the case when the chat with the bot is already open (Telegram on a computer does not start the bot from the link again): send it to the bot as a message.
+- Access requests from the site or the bot; the admin approves or declines them with buttons in the bot.
+- Admin commands in the bot: `/grant @name [@name2 ...] [code]`, `/revoke`, `/requests`, `/users`, `/user`. Access can be given in advance to a username that has not opened the bot yet.
+- User commands: `/status`, `/logout` (all devices), `/forget` (deletes all login and access data), `/help`.
+- The admin (`MAHIEAR_ADMIN_CHAT_ID`) opens every closed quiz without a grant. In the bot the admin gets an own greeting with the number of waiting requests, the closed quizzes and buttons for requests and the access list.
+- Up to three devices per Telegram account; a new login ends the oldest one. Devices are listed in the settings, with logout per device and on all devices.
+- Closed quizzes play on one device of an account at a time.
+- Requests, grants and logins in the daily report of a closed quiz.
+- Setting `MAHIEAR_ACCESS_BOT_TOKEN` (needs `MAHIEAR_ADMIN_CHAT_ID`).
+
+### Changed
+- Excerpts of closed quizzes are checked on every request and are kept offline only while there is access.
+- "Удалить все данные MahiEar" also ends the login on this device.
+- The data page describes what the server keeps for a Telegram login.
+
+### Security
+- Login cookies are `__Host-` cookies (HttpOnly, Secure, SameSite=Lax); the server stores only hashes of session tokens and login codes.
+- Login codes live 5 minutes, work once and only for the browser that asked for them.
+- Account requests from other sites are refused; login, polling and playback checks are rate limited.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

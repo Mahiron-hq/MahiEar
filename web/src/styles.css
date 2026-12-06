@@ -208,7 +208,8 @@ a.btn {
   text-decoration: none;
 }
 
-a.is-disabled {
+a.is-disabled,
+button.menu-item.is-disabled {
   pointer-events: none;
   opacity: 0.5;
 }
@@ -589,6 +590,130 @@ a.is-disabled {
 .hero .quiz-badge {
   display: inline-block;
   margin-top: 12px;
+}
+
+.quiz-badge.is-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.access-panel {
+  margin-top: 28px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+}
+
+.locked .access-panel {
+  margin-top: 16px;
+}
+
+.access-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.access-title svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.access-text {
+  margin: 10px 0 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.access-text a {
+  color: var(--accent);
+}
+
+.access-note {
+  color: var(--text);
+}
+
+.access-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.login-code {
+  margin-top: 16px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.login-code-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.login-code-value {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  user-select: all;
+}
+
+.access-hint {
+  margin: 12px 0 0;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.device-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.device-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.device-hint {
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.row-label svg {
+  vertical-align: -2px;
+  color: var(--accent);
 }
 
 .home-quiz-link:hover {

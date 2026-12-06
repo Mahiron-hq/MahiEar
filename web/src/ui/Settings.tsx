@@ -1,10 +1,12 @@
 import { engine } from '../audio/engine';
 import { offline } from '../lib/offline';
+import { quizList } from '../lib/quizzes';
 import { collect, parseImport, replaceAll } from '../lib/transfer';
 import { ADVANCE_MAX, ADVANCE_MIN, DELAY_MAX, DELAY_MIN, type AutoAdvance } from '../lib/settings';
 import { resetStats } from '../lib/stats';
 import { onSettingsChanged } from '../prep';
 import { navigate, resetSettings, settings, toast, updateSettings } from '../state';
+import { AccountSection } from './Access';
 import { Button, Stepper, Switch, TopBar } from './common';
 import { confirmAsk } from './confirm';
 import { Footer, Link } from './Footer';
@@ -158,6 +160,8 @@ export function SettingsScreen() {
         />
         <Switch label="Офлайн-режим" hint={offlineHint()} checked={s.offline} onChange={(v) => apply({ offline: v })} />
       </section>
+
+      <AccountSection show={!!quizList.value?.some((q) => q.restricted)} />
 
       <section class="group">
         <h2 class="section-title">Данные</h2>

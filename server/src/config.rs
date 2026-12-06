@@ -30,6 +30,25 @@ impl std::fmt::Debug for Telegram {
     }
 }
 
+#[derive(Clone)]
+pub struct AccessBot {
+    pub token: String,
+    pub admin_id: i64,
+    pub api_base: String,
+    pub proxy: Option<String>,
+}
+
+impl std::fmt::Debug for AccessBot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccessBot")
+            .field("token", &"<redacted>")
+            .field("admin_id", &self.admin_id)
+            .field("api_base", &self.api_base)
+            .field("proxy", &self.proxy.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub listen: SocketAddr,
@@ -42,6 +61,7 @@ pub struct Config {
     pub public_url: Option<String>,
     pub scan_interval: Duration,
     pub telegram: Option<Telegram>,
+    pub access_bot: Option<AccessBot>,
     pub report_time: Time,
     pub timezone: TimeZone,
 }
@@ -80,23 +100,49 @@ impl Config {
             None => Duration::from_secs(10),
         };
 
-        let telegram = match (var("MAHIEAR_TELEGRAM_TOKEN"), var("MAHIEAR_ADMIN_CHAT_ID")) {
-            (Some(token), Some(chat)) => Some(Telegram {
-                token,
-                chat_id: chat
-                    .parse()
+        let admin_id = match var("MAHIEAR_ADMIN_CHAT_ID") {
+            Some(v) => Some(
+                v.parse::<i64>()
                     .map_err(|e| invalid("MAHIEAR_ADMIN_CHAT_ID", e))?,
-                api_base: var("MAHIEAR_TELEGRAM_API")
-                    .unwrap_or_else(|| "https://api.telegram.org".to_owned()),
+            ),
+            None => None,
+        };
+        let api_base =
+            var("MAHIEAR_TELEGRAM_API").unwrap_or_else(|| "https://api.telegram.org".to_owned());
+        let telegram = match (var("MAHIEAR_TELEGRAM_TOKEN"), admin_id) {
+            (Some(token), Some(chat_id)) => Some(Telegram {
+                token,
+                chat_id,
+                api_base: api_base.clone(),
                 proxy: var("MAHIEAR_TELEGRAM_PROXY"),
             }),
-            (None, None) => None,
-            _ => {
+            (Some(_), None) => {
                 return Err(invalid(
                     "MAHIEAR_TELEGRAM_TOKEN",
                     "token and MAHIEAR_ADMIN_CHAT_ID must be set together",
                 ));
             }
+            (None, _) => None,
+        };
+        let access_bot = match (var("MAHIEAR_ACCESS_BOT_TOKEN"), admin_id) {
+            (Some(token), Some(admin_id)) => {
+                if !token.contains(':') || token.chars().any(char::is_whitespace) {
+                    return Err(invalid("MAHIEAR_ACCESS_BOT_TOKEN", "not a bot token"));
+                }
+                Some(AccessBot {
+                    token,
+                    admin_id,
+                    api_base,
+                    proxy: var("MAHIEAR_TELEGRAM_PROXY"),
+                })
+            }
+            (Some(_), None) => {
+                return Err(invalid(
+                    "MAHIEAR_ACCESS_BOT_TOKEN",
+                    "needs MAHIEAR_ADMIN_CHAT_ID",
+                ));
+            }
+            (None, _) => None,
         };
 
         let report_time = match var("MAHIEAR_REPORT_TIME") {
@@ -125,6 +171,7 @@ impl Config {
             backup_dir,
             scan_interval,
             telegram,
+            access_bot,
             report_time,
             timezone,
         })
@@ -168,6 +215,27 @@ mod tests {
         ])
         .expect("valid");
         assert_eq!(cfg.telegram.expect("set").chat_id, 42);
+    }
+
+    #[test]
+    fn access_bot_needs_the_admin() {
+        assert!(load(&[("MAHIEAR_ACCESS_BOT_TOKEN", "1:x")]).is_err());
+        assert!(
+            load(&[
+                ("MAHIEAR_ACCESS_BOT_TOKEN", "nonsense"),
+                ("MAHIEAR_ADMIN_CHAT_ID", "42")
+            ])
+            .is_err()
+        );
+        let cfg = load(&[
+            ("MAHIEAR_ACCESS_BOT_TOKEN", "1:x"),
+            ("MAHIEAR_ADMIN_CHAT_ID", "42"),
+        ])
+        .expect("valid");
+        assert!(cfg.telegram.is_none());
+        let bot = cfg.access_bot.expect("set");
+        assert_eq!(bot.admin_id, 42);
+        assert!(!format!("{bot:?}").contains("1:x"));
     }
 
     #[test]

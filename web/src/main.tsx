@@ -3,12 +3,14 @@ import './styles.css';
 import { effect } from '@preact/signals';
 import { render } from 'preact';
 import { engine } from './audio/engine';
+import { initAccount, locked, onAccountChange } from './lib/account';
 import { applyPendingIfSafe, initCatalog, offlineIds } from './lib/catalogLoader';
 import { initQueue, setQueueActive } from './lib/events';
 import { installGlobalHandlers, reportError } from './lib/log';
 import type { Manifest } from './lib/manifest';
 import { syncOffline } from './lib/offline';
 import { dropRun, loadRun, rebase, RUN_KINDS, saveRun, stillValid } from './lib/runs';
+import { initPlayLock } from './lib/playLock';
 import { initQuizList, migrateLegacyKeys, quizMeta } from './lib/quizzes';
 import { isQuizRoute, titleFor } from './lib/routes';
 import { setWritable, storageProblem } from './lib/storage';
@@ -140,6 +142,12 @@ void initTabs(() => {
 
 initQueue();
 initQuizList();
+onAccountChange(() => {
+  if (locked.value && engine.owner.value) engine.stop();
+  if (cat.value) void syncOffline(offlineIds(), settings.value.offline);
+});
+initAccount();
+initPlayLock();
 try {
   initCatalog(onCatalog, onQuizSwitch);
   openInitialRoute();

@@ -1,8 +1,10 @@
 import { useEffect } from 'preact/hooks';
 import { passive, takeOver } from '../lib/tabs';
+import { locked } from '../lib/account';
 import { isQuizRoute } from '../lib/routes';
 import { cat, catalogState, dismissNotice, navigate, notices, screen, toasts } from '../state';
 import { leave } from '../prep';
+import { LockedScreen } from './Access';
 import { Chooser } from './Chooser';
 import { Boundary, Button, Dialog } from './common';
 import { ConfirmHost, dismissConfirm } from './confirm';
@@ -23,6 +25,8 @@ import { Stats } from './Stats';
 function Current() {
   const s = screen.value;
   if (isQuizRoute(s) && catalogState.value === 'missing') return <NotFound />;
+  if (locked.value && (s.name === 'prep' || s.name === 'finish' || s.name === 'selective' || s.name === 'playlist'))
+    return <LockedScreen />;
   switch (s.name) {
     case 'chooser':
       return <Chooser />;

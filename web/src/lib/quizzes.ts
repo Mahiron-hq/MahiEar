@@ -7,6 +7,7 @@ export interface QuizMeta {
   code: string;
   title: string;
   finished: boolean;
+  restricted: boolean;
 }
 
 export interface QuizSummary extends QuizMeta {
@@ -86,7 +87,7 @@ export function parseQuizMeta(raw: unknown): QuizMeta | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   if (!isStr(r.code, 64) || !isQuizCode(r.code) || !isStr(r.title, 200)) return null;
-  return { code: r.code, title: r.title, finished: r.finished === true };
+  return { code: r.code, title: r.title, finished: r.finished === true, restricted: r.restricted === true };
 }
 
 export function parseQuizList(raw: unknown): QuizSummary[] | null {

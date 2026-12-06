@@ -1,4 +1,5 @@
-import { ChevronRight, Settings, Sparkles } from 'lucide-preact';
+import { ChevronRight, Lock, Settings, Sparkles } from 'lucide-preact';
+import { hasAccess } from '../lib/account';
 import { excerpts, works } from '../lib/format';
 import { quiz, quizList, quizListState, refreshQuizList } from '../lib/quizzes';
 import { Button, ICON } from './common';
@@ -43,6 +44,12 @@ export function Chooser() {
                     {q.tracks > 0 ? `${excerpts(q.tracks)} · ${works(q.works)}` : 'Отрывки пока не добавлены'}
                   </span>
                   {q.finished && <span class="quiz-badge">Подготовка завершена</span>}
+                  {q.restricted && !hasAccess(q.code) && (
+                    <span class="quiz-badge is-locked">
+                      <Lock {...ICON} size={13} />
+                      По доступу
+                    </span>
+                  )}
                 </span>
                 <ChevronRight {...ICON} />
               </Link>

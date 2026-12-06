@@ -18,8 +18,10 @@ import { quiz, quizMeta } from '../lib/quizzes';
 import { FULL_LABEL, RANDOM_LABEL, type RunKind } from '../lib/runs';
 import { stats } from '../lib/stats';
 import { resumeRun, startRun, unfinished } from '../prep';
+import { locked } from '../lib/account';
 import { cat, catalogState } from '../state';
 import { refresh } from '../lib/catalogLoader';
+import { AccessPanel } from './Access';
 import { Button, ICON } from './common';
 import { Footer, Link } from './Footer';
 import { PlayingBars } from './MiniPlayer';
@@ -89,6 +91,7 @@ export function Home() {
   const rnd = c ? unfinished('random') : null;
   const done = stats.value.completedRuns;
   const meta = quizMeta.value;
+  const closed = locked.value;
 
   const restart = async (kind: RunKind) => {
     const ok = await confirmAsk('Начать заново?', 'Текущий прогон будет сброшен, порядок отрывков составится заново.', 'Начать заново');
@@ -101,7 +104,7 @@ export function Home() {
         <Link to={{ name: 'chooser' }} class="wordmark">
           MahiEar
         </Link>
-        <OfflineBadge />
+        {closed ? <span class="offline-badge is-empty" /> : <OfflineBadge />}
       </header>
 
       <section class="hero">
@@ -118,6 +121,9 @@ export function Home() {
           <p class="hero-meta">{state === 'error' ? 'Не удалось загрузить список отрывков' : 'Загрузка…'}</p>
         )}
 
+        {closed ? (
+          <AccessPanel />
+        ) : (
         <div class="hero-actions">
           {state === 'error' && !c ? (
             <Button variant="primary" size="lg" class="wide" onClick={() => void refresh()}>
@@ -145,10 +151,11 @@ export function Home() {
             </Button>
           )}
         </div>
+        )}
       </section>
 
       <nav class="menu" aria-label="Разделы">
-        <Link to={{ name: 'selective' }} class="menu-item" disabled={!c}>
+        <Link to={{ name: 'selective' }} class="menu-item" disabled={!c || closed}>
           <ListChecks {...ICON} />
           <span class="menu-text">
             <span class="menu-label">Выборочная подготовка</span>
@@ -156,7 +163,7 @@ export function Home() {
           </span>
           <ChevronRight {...ICON} />
         </Link>
-        {sel && (
+        {sel && !closed && (
           <button type="button" class="menu-item is-sub" onClick={() => resumeRun('selective', true)}>
             <RotateCcw {...ICON} size={18} />
             <span class="menu-text">
@@ -171,7 +178,7 @@ export function Home() {
             <ChevronRight {...ICON} />
           </button>
         )}
-        {rnd ? (
+        {rnd && !closed ? (
           <button type="button" class="menu-item" onClick={() => resumeRun('random', true)}>
             <Shuffle {...ICON} />
             <span class="menu-text">
@@ -186,7 +193,14 @@ export function Home() {
             <ChevronRight {...ICON} />
           </button>
         ) : (
-          <button type="button" class={`menu-item${c ? '' : ' is-disabled'}`} aria-disabled={!c || undefined} onClick={() => void startRandom()}>
+          <button
+            type="button"
+            class={`menu-item${c && !closed ? '' : ' is-disabled'}`}
+            aria-disabled={!c || closed || undefined}
+            onClick={() => {
+              if (!closed) void startRandom();
+            }}
+          >
             <Shuffle {...ICON} />
             <span class="menu-text">
               <span class="menu-label">{RANDOM_LABEL}</span>
@@ -195,7 +209,7 @@ export function Home() {
             <ChevronRight {...ICON} />
           </button>
         )}
-        {rnd && (
+        {rnd && !closed && (
           <button type="button" class="menu-item is-sub" onClick={() => void startRandom()}>
             <RotateCcw {...ICON} size={18} />
             <span class="menu-text">
@@ -204,7 +218,7 @@ export function Home() {
             <ChevronRight {...ICON} />
           </button>
         )}
-        <Link to={{ name: 'playlist' }} class="menu-item" disabled={!c}>
+        <Link to={{ name: 'playlist' }} class="menu-item" disabled={!c || closed}>
           <ListMusic {...ICON} />
           <span class="menu-text">
             <span class="menu-label">

@@ -107,6 +107,9 @@ fn build(root: PathBuf, dir: tempfile::TempDir) -> Fixture {
         public_url: Some(Arc::from("https://ear.example")),
         limits: Arc::new(Limits::default()),
         pdfs: Arc::new(PdfCache::default()),
+        bot: None,
+        admin: None,
+        playback: Arc::new(mahiear_server::access::Playback::default()),
     };
     Fixture {
         _dir: dir,
@@ -228,7 +231,7 @@ async fn totals(f: &Fixture, code: &str) -> (i64, i64) {
         .db
         .call(move |c| {
             db::init_report_clock(c, &code, 0)?;
-            db::close_report_period(c, &code, 1, |_| Vec::new())
+            db::close_report_period(c, &code, 1, false, |_| Vec::new())
         })
         .await
         .expect("db");
@@ -1193,7 +1196,7 @@ async fn reports_run_per_quiz_and_skip_hidden_ones() {
             .db
             .call(move |c| {
                 let now = db::last_report_at(c, code)?.unwrap_or(0) + 86_400;
-                db::close_report_period(c, code, now, |d| {
+                db::close_report_period(c, code, now, false, |d| {
                     vec![format!("{code}: {}", d.changes.len())]
                 })
             })
@@ -1203,4 +1206,292 @@ async fn reports_run_per_quiz_and_skip_hidden_ones() {
     let msgs = outbox(&f).await;
     assert!(msgs.contains(&format!("{NEW}: 1")), "{msgs:?}");
     assert!(msgs.contains(&format!("{LEGACY_CODE}: 0")), "{msgs:?}");
+}
+
+fn restrict_new(f: &Fixture) {
+    let mut site = (*f.state.site.load_full()).clone();
+    for q in &mut site.quizzes {
+        if q.info.code == NEW {
+            q.info.access = mahiear_server::quiz::Access::Telegram;
+        }
+    }
+    f.state.site.store(Arc::new(site));
+}
+
+// a signed-in browser for Telegram user `user`, made the way the bot and the poll make it
+async fn sign_in(f: &Fixture, user: i64, n: u32, grant: bool) -> String {
+    use mahiear_server::access;
+    let (code, secret, token) = (
+        format!("{n:0>22}"),
+        format!("{n:0>43}"),
+        format!("t{n:0>42}"),
+    );
+    let t = token.clone();
+    f.state
+        .db
+        .call(move |c| {
+            let u = access::TgUser {
+                id: user,
+                first_name: "Анна".into(),
+                last_name: None,
+                username: Some(format!("user{user}")),
+            };
+            access::upsert_user(c, &u, 1)?;
+            if grant {
+                access::grant(c, user, NEW, 1)?;
+            }
+            let now = mahiear_server::library::unix_now();
+            access::create_login(c, &code, &secret, "Chrome, Android", Some(NEW), now)?;
+            let l = access::open_login(c, &code, user, now)?.expect("login");
+            access::decide_login(c, l.id, user, true, now)?;
+            access::poll_login(c, &secret, &t, now)
+        })
+        .await
+        .expect("db");
+    format!("{}={token}", access::SESSION_COOKIE)
+}
+
+fn with_cookie(mut req: Request<Body>, cookie: &str) -> Request<Body> {
+    req.headers_mut()
+        .insert(header::COOKIE, cookie.parse().expect("header"));
+    req
+}
+
+#[tokio::test]
+async fn restricted_quizzes_play_only_for_people_with_access() {
+    let f = fixture_multi().await;
+    web_fixture(&f);
+    restrict_new(&f);
+    let id = manifest_of(&f, NEW).tracks[0].id.clone();
+    let legacy_id = manifest_of(&f, LEGACY_CODE).tracks[0].id.clone();
+
+    let (_, _, body) = send(&f.state, get("/api/quizzes")).await;
+    let list: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    let new = list["quizzes"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .find(|q| q["code"] == NEW)
+        .expect("listed");
+    assert_eq!(new["restricted"], true);
+    assert_eq!(new["tracks"], 2);
+    let (status, _, body) = send(&f.state, get(&format!("/api/quizzes/{NEW}/manifest"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let m: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(m["quiz"]["restricted"], true);
+    assert_eq!(m["tracks"].as_array().expect("tracks").len(), 2);
+    let (status, _, _) = send(&f.state, get(&format!("/{NEW}/list.pdf"))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, headers, _) = send(&f.state, get(&format!("/a/{id}.mp3"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let (status, _, _) = send(&f.state, get(&format!("/a/{legacy_id}.mp3"))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let stranger = sign_in(&f, 7, 1, false).await;
+    let (status, _, _) = send(
+        &f.state,
+        with_cookie(get(&format!("/a/{id}.mp3")), &stranger),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let member = sign_in(&f, 8, 2, true).await;
+    let (status, headers, _) =
+        send(&f.state, with_cookie(get(&format!("/a/{id}.mp3")), &member)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "private, no-cache");
+    let forged = format!(
+        "{}={}",
+        mahiear_server::access::SESSION_COOKIE,
+        "x".repeat(43)
+    );
+    let (status, _, _) = send(&f.state, with_cookie(get(&format!("/a/{id}.mp3")), &forged)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // listens of a restricted quiz count only with access
+    let play = |n: u32| serde_json::json!({ "events": [{ "type": "play", "id": event_id(n), "track": id, "quiz": NEW }] });
+    send(&f.state, post_json("/api/events", play(1))).await;
+    send(
+        &f.state,
+        with_cookie(post_json("/api/events", play(2)), &stranger),
+    )
+    .await;
+    send(
+        &f.state,
+        with_cookie(post_json("/api/events", play(3)), &member),
+    )
+    .await;
+    assert_eq!(totals(&f, NEW).await.0, 1);
+}
+
+#[tokio::test]
+async fn accounts_sessions_and_one_player_at_a_time() {
+    let f = fixture_multi().await;
+    restrict_new(&f);
+
+    let (status, headers, body) = send(&f.state, get("/api/me")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(me["user"], serde_json::Value::Null);
+    assert_eq!(me["login"], false);
+
+    // no bot configured: login cannot start
+    let (status, _, _) = send(
+        &f.state,
+        post_json("/api/auth/start", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let mut cross = post_json("/api/auth/start", serde_json::json!({}));
+    cross
+        .headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().expect("header"));
+    let (status, _, _) = send(&f.state, cross).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (_, _, body) = send(&f.state, post_json("/api/auth/poll", serde_json::json!({}))).await;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).expect("json")["state"],
+        "expired"
+    );
+
+    let phone = sign_in(&f, 8, 1, true).await;
+    let pc = sign_in(&f, 8, 2, false).await;
+    let (_, headers, body) = send(&f.state, with_cookie(get("/api/me"), &phone)).await;
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(me["user"]["name"], "Анна");
+    assert_eq!(me["access"][NEW], "granted");
+    assert_eq!(me["sessions"].as_array().expect("list").len(), 2);
+    let cookie = headers[header::SET_COOKIE].to_str().expect("ascii");
+    assert!(cookie.contains("HttpOnly") && cookie.contains("Secure"));
+
+    let claim = || {
+        post_json(
+            "/api/play",
+            serde_json::json!({ "action": "claim", "quiz": NEW }),
+        )
+    };
+    let release = || {
+        post_json(
+            "/api/play",
+            serde_json::json!({ "action": "release", "quiz": NEW }),
+        )
+    };
+    let ok = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).expect("json")["ok"].clone();
+    let (status, _, _) = send(&f.state, claim()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, _, body) = send(&f.state, with_cookie(claim(), &phone)).await;
+    assert_eq!(ok(&body), true);
+    let (_, _, body) = send(&f.state, with_cookie(claim(), &pc)).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(v["ok"], false);
+    assert_eq!(v["device"], "Chrome, Android");
+    send(&f.state, with_cookie(release(), &phone)).await;
+    let (_, _, body) = send(&f.state, with_cookie(claim(), &pc)).await;
+    assert_eq!(ok(&body), true);
+
+    // a third and fourth device push out the oldest one
+    let third = sign_in(&f, 8, 3, false).await;
+    let fourth = sign_in(&f, 8, 4, false).await;
+    let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), &phone)).await;
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(me["user"], serde_json::Value::Null);
+    let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), &fourth)).await;
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    let sessions = me["sessions"].as_array().expect("list").clone();
+    assert_eq!(sessions.len(), 3);
+    let other = sessions
+        .iter()
+        .find(|s| s["current"] == false)
+        .expect("other device")["id"]
+        .as_i64()
+        .expect("id");
+
+    let logout = |target: serde_json::Value| {
+        post_json("/api/auth/logout", serde_json::json!({ "target": target }))
+    };
+    let (status, _, _) = send(
+        &f.state,
+        with_cookie(logout(serde_json::json!(other)), &fourth),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, headers, _) = send(
+        &f.state,
+        with_cookie(logout(serde_json::json!("current")), &fourth),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(
+        headers[header::SET_COOKIE]
+            .to_str()
+            .expect("ascii")
+            .contains("Max-Age=0")
+    );
+    let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), &fourth)).await;
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(me["user"], serde_json::Value::Null);
+    let mut alive = None;
+    for c in [&pc, &third] {
+        let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), c)).await;
+        let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        if me["user"] != serde_json::Value::Null {
+            assert!(alive.is_none(), "only one device is left");
+            alive = Some(c.clone());
+        }
+    }
+    let alive = alive.expect("one device is left");
+    let (status, _, _) = send(
+        &f.state,
+        with_cookie(logout(serde_json::json!("all")), &alive),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for c in [&pc, &third] {
+        let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), c)).await;
+        let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(me["user"], serde_json::Value::Null);
+    }
+}
+
+#[tokio::test]
+async fn the_admin_opens_every_closed_quiz_without_a_grant() {
+    let mut f = fixture_multi().await;
+    web_fixture(&f);
+    restrict_new(&f);
+    f.state.admin = Some(77);
+    let id = manifest_of(&f, NEW).tracks[0].id.clone();
+    let admin = sign_in(&f, 77, 1, false).await;
+    let (status, _, _) = send(&f.state, with_cookie(get(&format!("/a/{id}.mp3")), &admin)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&f.state, with_cookie(get("/api/me"), &admin)).await;
+    let me: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(me["access"][NEW], "granted");
+    let (_, _, body) = send(
+        &f.state,
+        with_cookie(
+            post_json("/api/access/request", serde_json::json!({ "quiz": NEW })),
+            &admin,
+        ),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(v["state"], "granted");
+    let (_, _, body) = send(
+        &f.state,
+        with_cookie(
+            post_json(
+                "/api/play",
+                serde_json::json!({ "action": "claim", "quiz": NEW }),
+            ),
+            &admin,
+        ),
+    )
+    .await;
+    let v: serde_json::Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(v["ok"], true);
+    let other = sign_in(&f, 78, 2, false).await;
+    let (status, _, _) = send(&f.state, with_cookie(get(&format!("/a/{id}.mp3")), &other)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

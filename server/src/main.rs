@@ -7,6 +7,8 @@ use arc_swap::ArcSwap;
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
+use mahiear_server::access::Playback;
+use mahiear_server::bot::Bot;
 use mahiear_server::config::Config;
 use mahiear_server::db::Db;
 use mahiear_server::http::{self, AppState, Limits, PdfCache};
@@ -49,7 +51,27 @@ async fn main() -> anyhow::Result<()> {
 
     let cancel = CancellationToken::new();
     let limits = Arc::new(Limits::default());
+    let playback = Arc::new(Playback::default());
     let mut tasks = tokio::task::JoinSet::new();
+    let bot = match &cfg.access_bot {
+        Some(b) => {
+            let bot = Bot::new(
+                b,
+                Arc::clone(&db),
+                Arc::clone(&site),
+                cfg.timezone.clone(),
+                cfg.public_url.clone(),
+                Arc::clone(&playback),
+            )
+            .context("access bot")?;
+            tasks.spawn(bot.clone().run(cancel.clone()));
+            Some(bot)
+        }
+        None => {
+            tracing::info!("access bot is not configured, telegram login is off");
+            None
+        }
+    };
     tasks.spawn(Arc::clone(&library).run(cfg.scan_interval, cancel.clone()));
     tasks.spawn(notifier.clone().run(cfg.telegram.clone(), cancel.clone()));
     tasks.spawn(report::run_reports(
@@ -69,12 +91,16 @@ async fn main() -> anyhow::Result<()> {
     ));
     {
         let limits = Arc::clone(&limits);
+        let playback = Arc::clone(&playback);
         let cancel = cancel.clone();
         tasks.spawn(async move {
             loop {
                 tokio::select! {
                     () = cancel.cancelled() => return,
-                    () = tokio::time::sleep(Duration::from_secs(300)) => limits.shrink(),
+                    () = tokio::time::sleep(Duration::from_secs(300)) => {
+                        limits.shrink();
+                        playback.shrink();
+                    }
                 }
             }
         });
@@ -105,6 +131,9 @@ async fn main() -> anyhow::Result<()> {
         public_url: cfg.public_url.clone().map(Arc::from),
         limits,
         pdfs: Arc::new(PdfCache::default()),
+        bot,
+        admin: cfg.access_bot.as_ref().map(|b| b.admin_id),
+        playback,
     });
     let mut fds = listenfd::ListenFd::from_env();
     let shutdown = cancel.clone();

@@ -43,6 +43,13 @@ pub enum Visibility {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Access {
+    Open,
+    Telegram,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Cadence {
     Daily,
     Weekly,
@@ -59,6 +66,8 @@ pub struct QuizInfo {
     pub finished: bool,
     #[serde(default = "default_cadence")]
     pub report: Cadence,
+    #[serde(default = "default_access")]
+    pub access: Access,
 }
 
 fn default_visibility() -> Visibility {
@@ -69,6 +78,10 @@ fn default_cadence() -> Cadence {
     Cadence::Daily
 }
 
+fn default_access() -> Access {
+    Access::Open
+}
+
 impl QuizInfo {
     pub fn reachable(&self) -> bool {
         self.visibility != Visibility::Hidden
@@ -76,6 +89,10 @@ impl QuizInfo {
 
     pub fn listed(&self) -> bool {
         self.visibility == Visibility::Public
+    }
+
+    pub fn restricted(&self) -> bool {
+        self.access == Access::Telegram
     }
 }
 
@@ -128,6 +145,7 @@ impl Registry {
                 visibility: Visibility::Public,
                 finished: false,
                 report: Cadence::Daily,
+                access: Access::Open,
             }],
         }
     }
@@ -173,6 +191,14 @@ pub struct Quiz {
     pub manifest: Arc<Manifest>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AudioGate {
+    Open,
+    // only quizzes behind Telegram access use this file
+    Restricted(Vec<String>),
+    Hidden,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Site {
     pub quizzes: Vec<Quiz>,
@@ -198,16 +224,36 @@ impl Site {
 
     // Hidden quizzes must not leak their audio; anything else on disk may still be in use.
     pub fn audio_allowed(&self, id: &str) -> bool {
+        !matches!(self.audio_gate(id), AudioGate::Hidden)
+    }
+
+    pub fn audio_gate(&self, id: &str) -> AudioGate {
         let mut hidden = false;
+        let mut restricted = Vec::new();
         for q in &self.quizzes {
             if q.manifest.contains(id) {
-                if q.info.reachable() {
-                    return true;
+                if !q.info.reachable() {
+                    hidden = true;
+                } else if q.info.restricted() {
+                    restricted.push(q.info.code.clone());
+                } else {
+                    return AudioGate::Open;
                 }
-                hidden = true;
             }
         }
-        !hidden
+        if !restricted.is_empty() {
+            AudioGate::Restricted(restricted)
+        } else if hidden {
+            AudioGate::Hidden
+        } else {
+            AudioGate::Open
+        }
+    }
+
+    pub fn restricted(&self) -> impl Iterator<Item = &Quiz> {
+        self.quizzes
+            .iter()
+            .filter(|q| q.info.reachable() && q.info.restricted())
     }
 
     pub fn registry(&self) -> Registry {
@@ -364,6 +410,7 @@ mod tests {
                 visibility,
                 finished: false,
                 report: Cadence::Daily,
+                access: Access::Open,
             },
             manifest: Arc::new(Manifest::new(
                 ids.iter()
@@ -406,6 +453,39 @@ mod tests {
         assert!(!site.audio_allowed("c"));
         assert!(site.audio_allowed("shared"));
         assert!(site.audio_allowed("unknown-old-file"));
+    }
+
+    #[test]
+    fn audio_of_restricted_quizzes_needs_access() {
+        let mut closed = quiz("closed", Visibility::Public, &["x", "both", "hid"]);
+        closed.info.access = Access::Telegram;
+        let mut closed2 = quiz("closed2", Visibility::Unlisted, &["x"]);
+        closed2.info.access = Access::Telegram;
+        let site = Site {
+            quizzes: vec![
+                quiz("open", Visibility::Public, &["both"]),
+                closed,
+                closed2,
+                quiz("secret", Visibility::Hidden, &["hid", "c"]),
+            ],
+        };
+        assert_eq!(site.audio_gate("both"), AudioGate::Open);
+        assert_eq!(
+            site.audio_gate("x"),
+            AudioGate::Restricted(vec!["closed".into(), "closed2".into()])
+        );
+        assert_eq!(
+            site.audio_gate("hid"),
+            AudioGate::Restricted(vec!["closed".into()])
+        );
+        assert_eq!(site.audio_gate("c"), AudioGate::Hidden);
+        assert_eq!(site.audio_gate("unknown"), AudioGate::Open);
+        assert!(site.audio_allowed("x"));
+        assert_eq!(site.restricted().count(), 2);
+        let r =
+            parse(r#"{"quizzes":[{"code":"x","title":"X","access":"telegram"}]}"#).expect("valid");
+        assert!(r.quizzes[0].restricted());
+        assert!(parse(r#"{"quizzes":[{"code":"x","title":"X","access":"vip"}]}"#).is_err());
     }
 
     #[test]
@@ -463,6 +543,7 @@ pub mod sample {
                 visibility,
                 finished,
                 report: Cadence::Daily,
+                access: Access::Open,
             },
             manifest: Arc::new(if tracks.is_empty() {
                 Manifest::empty()
