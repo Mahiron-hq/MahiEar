@@ -1276,7 +1276,7 @@ dependencies = [
  "arc-swap",
  "axum",
  "base64",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "governor",
  "hex",
  "http-body-util",
